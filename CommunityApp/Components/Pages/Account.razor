@@ -53,6 +53,10 @@
                 {
                     <p class="account-message" role="@(isError ? "alert" : "status")">@message</p>
                 }
+                @if (events.FirstOrDefault(item => item.Id == EventId && item.IsPublished) is { } wanted)
+                {
+                    <p class="account-message" role="status">Per iscriverti a <strong>@wanted.Name</strong> accedi con la tua email: l’accesso da solo non ti iscrive, dopo ti chiederemo di confermare l’iscrizione.</p>
+                }
                 @if (!pinRequested)
                 {
                     <p>Inserisci i tuoi dati: ti inviamo via email un PIN numerico a 16 cifre e un link per accedere direttamente. Il codice attivo resta valido finché non ne richiedi uno nuovo.</p>
@@ -165,11 +169,9 @@
 
     private sealed record PendingAction(ActionKind Kind, EventRow Row);
 
-    private sealed record RoomAgenda(string Name, IReadOnlyList<Session> Sessions);
-
     private sealed class AgendaView
     {
-        public IReadOnlyList<RoomAgenda> Rooms { get; init; } = [];
+        public IReadOnlyList<AgendaRoom> Rooms { get; init; } = [];
         public Dictionary<Guid, EventSpeakerProfile> Speakers { get; init; } = [];
         public int RoomIndex { get; set; }
     }
@@ -324,6 +326,10 @@
                     }
                     else if (CanCancel(row))
                     {
+                        @if (row.Registration.Status == "AwaitingConfirmation")
+                        {
+                            <button type="button" class="account-primary" disabled="@busy" @onclick="() => ResendConfirmationAsync(row)">Invia di nuovo la conferma</button>
+                        }
                         <button type="button" class="account-past-toggle" disabled="@busy" @onclick="() => OpenAction(ActionKind.Edit, row)">Modifica</button>
                         <button type="button" class="account-cancel-registration" disabled="@busy" @onclick="() => OpenAction(ActionKind.Cancel, row)">Annulla iscrizione</button>
                     }
@@ -361,7 +367,7 @@
             <section class="event-room" role="tabpanel">
                 @foreach (var session in agenda.Rooms[Math.Min(agenda.RoomIndex, agenda.Rooms.Count - 1)].Sessions)
                 {
-                    <article class="event-session">
+                    <article class="event-session @(session.IsServiceSession ? "service" : null)">
                         <div class="event-session-time">@session.StartsAt.ToItaly().ToString("HH:mm")–@session.EndsAt.ToItaly().ToString("HH:mm")</div>
                         <div class="event-session-details">
                             <h4>@session.Title</h4>
@@ -421,11 +427,7 @@
             .OrderBy(session => session.StartsAt)
             .ThenBy(session => session.Room)
             .ToArray();
-        var rooms = sessions
-            .GroupBy(session => string.IsNullOrWhiteSpace(session.Room) ? "Aula da definire" : session.Room)
-            .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
-            .Select(group => new RoomAgenda(group.Key, group.OrderBy(session => session.StartsAt).ToArray()))
-            .ToArray();
+        var rooms = AgendaRoom.Build(sessions);
         var speakers = (await EventCatalog.GetEventSpeakersAsync(eventId)).ToDictionary(speaker => speaker.Id);
         return new AgendaView { Rooms = rooms, Speakers = speakers };
     }
@@ -474,6 +476,23 @@
         if (!isEatingPizza)
         {
             lactoseIntolerant = false;
+        }
+    }
+
+    private Task ResendConfirmationAsync(EventRow row) => RunAsync(async () =>
+    {
+        SetResponse(await JS.InvokeAsync<ClientResponse>("eventsAccount.register", row.Event.Id,
+            new { isEatingPizza = row.Registration!.IsEatingPizza, lactoseIntolerant = row.Registration.LactoseIntolerant }));
+        await RefreshAccountAsync();
+    });
+
+    /// <summary>Chi arriva da "Registrati" sulla pagina di un evento trova subito la richiesta di iscrizione.</summary>
+    private void OpenRequestedRegistration()
+    {
+        if (isAuthenticated && events.FirstOrDefault(item => item.Id == EventId && item.IsPublished) is { } requested &&
+            IsEditable(requested) && RegistrationFor(requested.Id) is null)
+        {
+            OpenAction(ActionKind.Register, new EventRow(requested, null));
         }
     }
 
@@ -551,6 +570,7 @@
             try
             {
                 await RefreshAccountAsync();
+                OpenRequestedRegistration();
             }
             catch (Exception exception)
             {
@@ -580,7 +600,8 @@
                 firstName,
                 lastName,
                 email,
-                allowEventNotifications
+                allowEventNotifications,
+                eventId = EventId
             });
             SetResponse(result);
             pinRequested = result.Ok;
@@ -596,7 +617,7 @@
             if (result.Ok)
             {
                 // Ricarica la pagina così anche la barra in alto mostra le voci dell'utente connesso.
-                Navigation.NavigateTo("/account", forceLoad: true);
+                Navigation.NavigateTo(EventId is > 0 ? $"/account?eventId={EventId}" : "/account", forceLoad: true);
             }
         });
     }

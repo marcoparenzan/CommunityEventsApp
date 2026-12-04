@@ -32,7 +32,8 @@ public sealed record EventAttendeeResponse(
     string Status,
     bool IsEatingPizza,
     bool LactoseIntolerant,
-    DateTimeOffset? CheckedInAt);
+    DateTimeOffset? CheckedInAt,
+    DateTime RegisteredAt);
 
 /// <summary>A person in the registry, with whether they are already registered for an event.</summary>
 public sealed record PersonSearchResponse(

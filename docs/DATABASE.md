@@ -16,7 +16,7 @@ Esecuzione: SSMS / Azure Data Studio (contiene `GO`) oppure `sqlcmd -S <server> 
 
 Prima di eseguirlo su un database con dati reali fare un backup.
 
-## Tabelle (18)
+## Tabelle (20)
 
 | Tabella | Contenuto / colonne principali |
 |---|---|
@@ -27,7 +27,7 @@ Prima di eseguirlo su un database con dati reali fare un backup.
 | `EmailPinChallenges` | PIN utenti (hash, tentativi, consumo) |
 | `EventRegistrationConfirmations` | Token di conferma iscrizione (hash, scadenza) |
 | `Events` | ID, Year, Name, Description (rich text), EventDate, Moniker, SessionizeMoniker/JsonUri, IsCurrent, IsPublished, CallForPapers*, CheckInToken, IsCancelled, IsLocked, SlideTemplateAssetID, SpeakerWhatsAppUrl, CollectsTShirtSizes |
-| `EventSessions` | Sessioni: titolo, descrizione, orari, Room, IsActive, LastSyncedAt, VideoUrl, PresentationUrl, RepositoryUrl, SpeakerDescription, CoverAssetID (copertina in `MediaAssets`) |
+| `EventSessions` | Sessioni (`IsService` = sessione di servizio; ID `svc-…` se inserita a mano): titolo, descrizione, orari, Room, IsActive, LastSyncedAt, VideoUrl, PresentationUrl, RepositoryUrl, SpeakerDescription, CoverAssetID (copertina in `MediaAssets`) |
 | `EventSessionSpeakers` | Legame sessione ↔ speaker dell'evento |
 | `EventSpeakers` | Speaker per evento (dati Sessionize, cena, accompagnatori, AlbergoID, AlbergoNote, TShirtSize, SpeakerID) |
 | `Speakers` | Anagrafica speaker: EMail, SessionizeName, SessionizeSpeakerID, IsSuperUser, CanCheckIn, Cellulare |
@@ -36,7 +36,8 @@ Prima di eseguirlo su un database con dati reali fare un backup.
 | `Alberghi` | Elenco alberghi indicativi (Nome unico, Url); include la voce "Altro" |
 | `Sponsors` | SponsorKey (unica), Name, Url, Tier, MediaAssetID |
 | `EventSponsors` | Sponsor per evento con SortOrder |
-| `MediaAssets` | File binari (loghi, template PowerPoint) |
+| `MediaAssets` | File binari (loghi, template PowerPoint, immagini delle mail: `IsMailImage`) |
+| `MailCampaigns` / `MailCampaignRecipients` | Bozze e invii (community o gruppo di un evento) e stato per destinatario; email e nome salvati solo per chi non ha un account utente |
 | `Settings` | Chiave/valore (es. `TimeZone`), scritto dall'app |
 
 Indici univoci principali: `Users.EMail`; `Events(Year, Moniker)`; `Events.CheckInToken`; `Events.IsCurrent` (filtrato: un solo evento corrente); `Speakers.SessionizeSpeakerID` (filtrato); `UserEventRegistration(UserID, EventID)` (filtrato); `Sponsors.SponsorKey`; `EventSessions(EventID, SessionizeSessionID)`; `Alberghi.Nome`.

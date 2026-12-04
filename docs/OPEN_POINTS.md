@@ -6,10 +6,17 @@
 - Scanner QR con la fotocamera (BarcodeDetector e ripiego jsQR) su più dispositivi.
 - Rendering dell'editor Monaco nell'import e caricamento da cdnjs.
 - Flussi completi su Azure: PIN via email, iscrizione/conferma, check-in, invio mail, sincronizzazione Sessionize.
-- Mail: provare con un gruppo piccolo; limite 500 destinatari per invio, nessuna coda né retry né gestione bounce.
+- Mail: provare con un gruppo piccolo; nessun nuovo tentativo automatico (solo Sospendi/Riprendi) e nessuna gestione dei bounce; controllare l'aspetto delle email HTML in Outlook, Gmail e telefono; le immagini caricate non si possono eliminare dall'interfaccia e hanno link pubblici numerici.
 - Report: aprire l'XLSX in Excel e verificare le prestazioni con molti partecipanti (ordinamento e paginazione in memoria).
 
 - Copertine: verificare l'aspetto su Azure (font disponibili sul server; su Linux è incluso `SkiaSharp.NativeAssets.Linux.NoDependencies` ma non i font), con più speaker e con loghi sponsor opachi (vengono messi su un riquadro bianco). Non c'è la sede dell'evento nell'intestazione (il campo è stato rimosso).
+
+## Registrazione ed email (collaudo del 2026-12-03)
+
+- Chi è già autenticato deve comunque confermare l'iscrizione da un'email (link valido 30 minuti): valutare l'iscrizione immediata per gli account verificati.
+- Verificare la ricezione reale (anche posta indesiderata) dei mittenti `marco.parenzan@1nn0va.it` e `no-reply@1nn0va.it`, e SPF/DKIM/DMARC del dominio.
+- Speaker con email `<notset>`: non possono accedere né ricevere mail finché non vengono completati.
+- Le app si collegano ad Azure SQL come amministratore del server: creare un utente con permessi ridotti.
 
 ## Sicurezza e sessioni
 

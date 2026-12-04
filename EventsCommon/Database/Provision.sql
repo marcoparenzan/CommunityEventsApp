@@ -458,6 +458,66 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'community
     CREATE INDEX IX_EventSessions_Event_Active_Time
         ON community.EventSessions(EventID, IsActive, StartsAt, Room);
 
+-- Mailing to the whole community: one row per campaign and one per recipient, so an interrupted
+-- sending resumes where it stopped and nobody receives the message twice.
+IF OBJECT_ID(N'community.MailCampaigns', N'U') IS NULL
+    CREATE TABLE community.MailCampaigns
+    (
+        ID int IDENTITY(1,1) NOT NULL CONSTRAINT PK_MailCampaigns PRIMARY KEY,
+        Subject nvarchar(200) NOT NULL,
+        Body nvarchar(max) NOT NULL,
+        Status nvarchar(16) NOT NULL CONSTRAINT DF_MailCampaigns_Status DEFAULT (N'Sending')
+            CONSTRAINT CK_MailCampaigns_Status CHECK (Status IN (N'Sending', N'Paused', N'Cancelled', N'Completed')),
+        CreatedAt datetimeoffset NOT NULL CONSTRAINT DF_MailCampaigns_CreatedAt DEFAULT (community.LocalNow())
+    );
+IF OBJECT_ID(N'community.MailCampaignRecipients', N'U') IS NULL
+    CREATE TABLE community.MailCampaignRecipients
+    (
+        ID bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_MailCampaignRecipients PRIMARY KEY,
+        CampaignID int NOT NULL CONSTRAINT FK_MailCampaignRecipients_Campaign REFERENCES community.MailCampaigns(ID),
+        UserID int NOT NULL,
+        ClaimedAt datetimeoffset NULL,
+        SentAt datetimeoffset NULL,
+        FailedAt datetimeoffset NULL,
+        CONSTRAINT UX_MailCampaignRecipients UNIQUE (CampaignID, UserID)
+    );
+
+-- Mailing: drafts, history of event mailings and images. Dynamic SQL where new columns are involved.
+IF COL_LENGTH(N'community.MailCampaigns', N'Audience') IS NULL
+    ALTER TABLE community.MailCampaigns ADD Audience nvarchar(32) NOT NULL CONSTRAINT DF_MailCampaigns_Audience DEFAULT (N'community');
+IF COL_LENGTH(N'community.MailCampaigns', N'EventID') IS NULL
+    ALTER TABLE community.MailCampaigns ADD EventID int NULL;
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_MailCampaigns_Status' AND definition NOT LIKE N'%Draft%')
+BEGIN
+    ALTER TABLE community.MailCampaigns DROP CONSTRAINT CK_MailCampaigns_Status;
+    ALTER TABLE community.MailCampaigns ADD CONSTRAINT CK_MailCampaigns_Status
+        CHECK (Status IN (N'Draft', N'Sending', N'Paused', N'Cancelled', N'Completed'));
+END;
+IF EXISTS (SELECT 1 FROM sys.key_constraints WHERE name = N'UX_MailCampaignRecipients')
+    ALTER TABLE community.MailCampaignRecipients DROP CONSTRAINT UX_MailCampaignRecipients;
+IF COLUMNPROPERTY(OBJECT_ID(N'community.MailCampaignRecipients'), N'UserID', 'AllowsNull') = 0
+    ALTER TABLE community.MailCampaignRecipients ALTER COLUMN UserID int NULL;
+-- Address and name are stored only for recipients without a user account (speakers).
+IF COL_LENGTH(N'community.MailCampaignRecipients', N'Email') IS NULL
+    ALTER TABLE community.MailCampaignRecipients ADD Email nvarchar(320) NULL, Name nvarchar(200) NULL;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_MailCampaignRecipients_User')
+    CREATE UNIQUE INDEX UX_MailCampaignRecipients_User
+        ON community.MailCampaignRecipients (CampaignID, UserID) WHERE UserID IS NOT NULL;
+IF COL_LENGTH(N'community.MediaAssets', N'IsMailImage') IS NULL
+    ALTER TABLE community.MediaAssets ADD IsMailImage bit NOT NULL CONSTRAINT DF_MediaAssets_IsMailImage DEFAULT (0);
+
+-- Service sessions (registration, keynote, coffee break, pizza time).
+IF COL_LENGTH(N'community.EventSessions', N'IsService') IS NULL
+    ALTER TABLE community.EventSessions ADD IsService bit NOT NULL CONSTRAINT DF_EventSessions_IsService DEFAULT (0);
+-- Sessions synchronized by a server running in UTC kept the Italian wall-clock time with offset +00:00.
+-- Re-attach the Italian time zone (no effect on rows that already carry a local offset).
+-- Dynamic SQL: the batch is compiled before the columns above may exist.
+IF ISNULL((SELECT [Value] FROM community.Settings WHERE [Key] = N'TimeZone'), N'W. Europe Standard Time') = N'W. Europe Standard Time'
+    EXEC (N'UPDATE community.EventSessions
+            SET StartsAt = CONVERT(datetime2, StartsAt) AT TIME ZONE N''W. Europe Standard Time'',
+                EndsAt = CONVERT(datetime2, EndsAt) AT TIME ZONE N''W. Europe Standard Time''
+            WHERE DATEPART(tzoffset, StartsAt) = 0;');
+
 IF COL_LENGTH(N'community.EventSessions', N'VideoUrl') IS NULL
     ALTER TABLE community.EventSessions ADD VideoUrl nvarchar(512) NOT NULL CONSTRAINT DF_EventSessions_VideoUrl DEFAULT (N'');
 IF COL_LENGTH(N'community.EventSessions', N'PresentationUrl') IS NULL
@@ -765,6 +825,8 @@ FROM (VALUES
     (N'tabella community.EventRegistrationConfirmations', IIF(OBJECT_ID(N'community.EventRegistrationConfirmations', N'U') IS NULL, 0, 1)),
     (N'tabella community.Alberghi',                   IIF(OBJECT_ID(N'community.Alberghi', N'U') IS NULL, 0, 1)),
     (N'tabella community.SpeakerChangeLog',           IIF(OBJECT_ID(N'community.SpeakerChangeLog', N'U') IS NULL, 0, 1)),
+    (N'tabella community.MailCampaigns',              IIF(OBJECT_ID(N'community.MailCampaigns', N'U') IS NULL, 0, 1)),
+    (N'tabella community.MailCampaignRecipients',     IIF(OBJECT_ID(N'community.MailCampaignRecipients', N'U') IS NULL, 0, 1)),
     (N'tabella community.Settings',                   IIF(OBJECT_ID(N'community.Settings', N'U') IS NULL, 0, 1)),
     (N'funzione community.LocalNow()',                IIF(OBJECT_ID(N'community.LocalNow', N'FN') IS NULL, 0, 1)),
     (N'funzione community.LocalNowDateTime()',        IIF(OBJECT_ID(N'community.LocalNowDateTime', N'FN') IS NULL, 0, 1)),
@@ -783,7 +845,11 @@ FROM (VALUES
     (N'colonna EventSpeakers.TShirtSize',             IIF(COL_LENGTH(N'community.EventSpeakers', N'TShirtSize') IS NULL, 0, 1)),
     (N'colonna Events.SpeakerWhatsAppUrl',            IIF(COL_LENGTH(N'community.Events', N'SpeakerWhatsAppUrl') IS NULL, 0, 1)),
     (N'colonna Events.CollectsTShirtSizes',           IIF(COL_LENGTH(N'community.Events', N'CollectsTShirtSizes') IS NULL, 0, 1)),
-    (N'colonna EventSessions.CoverAssetID',           IIF(COL_LENGTH(N'community.EventSessions', N'CoverAssetID') IS NULL, 0, 1))
+    (N'colonna EventSessions.CoverAssetID',           IIF(COL_LENGTH(N'community.EventSessions', N'CoverAssetID') IS NULL, 0, 1)),
+    (N'colonna EventSessions.IsService',              IIF(COL_LENGTH(N'community.EventSessions', N'IsService') IS NULL, 0, 1)),
+    (N'colonna MailCampaigns.Audience',               IIF(COL_LENGTH(N'community.MailCampaigns', N'Audience') IS NULL, 0, 1)),
+    (N'colonna MailCampaignRecipients.Email',         IIF(COL_LENGTH(N'community.MailCampaignRecipients', N'Email') IS NULL, 0, 1)),
+    (N'colonna MediaAssets.IsMailImage',              IIF(COL_LENGTH(N'community.MediaAssets', N'IsMailImage') IS NULL, 0, 1))
 ) AS check_list(oggetto, presente)
 WHERE presente = 0
 ORDER BY oggetto;

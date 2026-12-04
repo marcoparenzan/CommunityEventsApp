@@ -1,0 +1,101 @@
+@inject EventCatalogService EventCatalog
+@inject ILogger<ServiceSessionsAdmin> Logger
+
+<h3>Sessioni di servizio</h3>
+<p class="admin-help">Registrazione, keynote, coffee break, pizza time: compaiono in agenda e sul totem. La sincronizzazione Sessionize non le modifica.</p>
+@if (!string.IsNullOrWhiteSpace(message)) { <p role="status">@message</p> }
+
+@foreach (var session in Sessions.Where(session => session.IsServiceSession).OrderBy(session => session.StartsAt))
+{
+    var id = session.Id?.ToString() ?? string.Empty;
+    <article class="admin-session-resource">
+        <div>
+            <h5>@session.Title</h5>
+            <p>@session.StartsAt.ToItaly().ToString("HH:mm")–@session.EndsAt.ToItaly().ToString("HH:mm") · @(string.IsNullOrWhiteSpace(session.Room) ? "Tutte le aule" : session.Room)</p>
+        </div>
+        @if (id.StartsWith("svc-", StringComparison.Ordinal))
+        {
+            <button type="button" disabled="@busy" @onclick="() => DeleteAsync(id)">Elimina</button>
+        }
+        else
+        {
+            <small>Da Sessionize</small>
+        }
+    </article>
+}
+
+<div class="admin-actions">
+    @foreach (var preset in Presets)
+    {
+        <button type="button" @onclick="() => title = preset">@preset</button>
+    }
+</div>
+<div>
+    <label>Titolo <input @bind="title" maxlength="200" /></label>
+    <label>Inizio <input type="time" @bind="start" /></label>
+    <label>Fine <input type="time" @bind="end" /></label>
+    <label>
+        Aula
+        <select @bind="room">
+            <option value="">Tutte le aule</option>
+            @foreach (var name in Sessions.Select(session => session.Room).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().Order())
+            {
+                <option value="@name">@name</option>
+            }
+        </select>
+    </label>
+    <button type="button" disabled="@busy" @onclick="AddAsync">Aggiungi</button>
+</div>
+
+@code {
+    private static readonly string[] Presets = ["Registrazione", "Keynote", "Coffee break", "Pizza time"];
+
+    [Parameter, EditorRequired] public EventDefinition Event { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<Session> Sessions { get; set; } = [];
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private string title = string.Empty;
+    private TimeOnly start = new(9, 0);
+    private TimeOnly end = new(9, 30);
+    private string room = string.Empty;
+    private string message = string.Empty;
+    private bool busy;
+
+    private Task AddAsync() => RunAsync(async () =>
+    {
+        var date = DateOnly.Parse(Event.EventDate, System.Globalization.CultureInfo.InvariantCulture);
+        await EventCatalog.AddServiceSessionAsync(Event.Id, title, date.ToDateTime(start), date.ToDateTime(end), room);
+        message = $"“{title.Trim()}” aggiunta all’agenda.";
+        title = string.Empty;
+    });
+
+    private Task DeleteAsync(string sessionId) => RunAsync(async () =>
+    {
+        await EventCatalog.DeleteServiceSessionAsync(Event.Id, sessionId);
+        message = "Sessione di servizio eliminata.";
+    });
+
+    private async Task RunAsync(Func<Task> work)
+    {
+        busy = true;
+        message = string.Empty;
+        try
+        {
+            await work();
+            await OnChanged.InvokeAsync();
+        }
+        catch (ArgumentException exception)
+        {
+            message = exception.Message;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not change the service sessions of event {EventId}.", Event.Id);
+            message = "Operazione non riuscita.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

@@ -21,6 +21,62 @@ window.eventsRichText = {
         }
         return this.loading;
     },
+    // Colours and alignment are written as inline styles, the only ones mail programs understand.
+    mailReady: false,
+    prepareMail() {
+        if (!this.mailReady) {
+            Quill.register(Quill.import("attributors/style/align"), true);
+            this.mailReady = true;
+        }
+    },
+    async initMail(id, imageInputId) {
+        await this.load();
+        const host = document.getElementById(id);
+        if (!host) {
+            return;
+        }
+        this.prepareMail();
+        host.innerHTML = "";
+        const surface = document.createElement("div");
+        host.appendChild(surface);
+        this.editors[id] = new Quill(surface, {
+            theme: "snow",
+            modules: {
+                toolbar: {
+                    container: [
+                        [{ header: [2, 3, false] }],
+                        ["bold", "italic", "underline", "strike"],
+                        [{ color: [] }, { background: [] }],
+                        [{ align: [] }],
+                        [{ list: "ordered" }, { list: "bullet" }],
+                        ["link", "image", "blockquote"],
+                        ["clean"]
+                    ],
+                    // The picture is uploaded to the site instead of being embedded in the text.
+                    handlers: { image: () => document.getElementById(imageInputId)?.click() }
+                }
+            }
+        });
+    },
+    setHtml(id, html) {
+        const quill = this.editors[id];
+        if (!quill) {
+            return;
+        }
+        quill.setContents([]);
+        if (html) {
+            quill.clipboard.dangerouslyPasteHTML(html);
+        }
+    },
+    insertImage(id, url) {
+        const quill = this.editors[id];
+        if (!quill) {
+            return;
+        }
+        const index = quill.getSelection(true).index;
+        quill.insertEmbed(index, "image", url, "user");
+        quill.setSelection(index + 1);
+    },
     async init(id, html) {
         await this.load();
         const host = document.getElementById(id);
@@ -52,6 +108,6 @@ window.eventsRichText = {
         if (!quill) {
             return "";
         }
-        return quill.getText().trim().length === 0 ? "" : quill.root.innerHTML;
+        return quill.getText().trim().length === 0 && !quill.root.querySelector("img") ? "" : quill.root.innerHTML;
     }
 };

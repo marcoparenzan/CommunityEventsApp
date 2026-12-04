@@ -284,17 +284,17 @@
 
                 rooms = sessionizeData.Rooms.Select(room => room.Name).Distinct().ToArray();
                 sessionsSlots = sessionizeData.Sessions
-                    .Where(session => !session.IsServiceSession)
+                    .Where(session => !session.IsServiceSession && session.StartsAt is not null && session.EndsAt is not null)
                     .Select(session => new Session
                     {
                         Id = session.Id,
                         Title = session.Title,
                         Description = session.Description,
-                        StartsAt = session.StartsAt,
-                        EndsAt = session.EndsAt,
+                        StartsAt = ItalyTime.FromLocal(session.StartsAt!.Value),
+                        EndsAt = ItalyTime.FromLocal(session.EndsAt!.Value),
                         IsServiceSession = session.IsServiceSession,
-                        RoomId = session.RoomId,
-                        Room = roomsById.TryGetValue(session.RoomId, out var room) ? room.Name : string.Empty,
+                        RoomId = session.RoomId ?? 0,
+                        Room = roomsById.TryGetValue(session.RoomId ?? 0, out var room) ? room.Name : string.Empty,
                         Speakers = session.Speakers
                             .Select(value => Guid.TryParse(value, out var id) ? id : Guid.Empty)
                             .Where(id => id != Guid.Empty)

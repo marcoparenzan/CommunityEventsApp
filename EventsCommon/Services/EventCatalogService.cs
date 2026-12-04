@@ -150,7 +150,7 @@ public sealed class EventCatalogService(ILogger<EventCatalogService> logger, Sql
         await using var connection = await connections.OpenAsync(cancellationToken);
         await using (var command = new SqlCommand("""
             SELECT SessionizeSessionID, Title, COALESCE(NULLIF(SpeakerDescription, N''), Description), StartsAt, EndsAt, Room,
-                   VideoUrl, PresentationUrl, RepositoryUrl
+                   VideoUrl, PresentationUrl, RepositoryUrl, IsService
             FROM community.EventSessions
             WHERE EventID = @eventId AND IsActive = 1
             ORDER BY StartsAt, Room, Title;
@@ -172,6 +172,7 @@ public sealed class EventCatalogService(ILogger<EventCatalogService> logger, Sql
                     VideoUrl = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
                     PresentationUrl = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
                     RepositoryUrl = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
+                    IsServiceSession = reader.GetBoolean(9),
                     Speakers = []
                 });
             }
@@ -207,6 +208,57 @@ public sealed class EventCatalogService(ILogger<EventCatalogService> logger, Sql
         }
 
         return sessions.Values.ToArray();
+    }
+
+    /// <summary>
+    /// Adds a service session (registration, keynote, coffee break, pizza time...) entered by the organizers.
+    /// An empty room means the whole venue. Sessionize synchronization never touches these rows.
+    /// </summary>
+    public async Task AddServiceSessionAsync(
+        int eventId, string title, DateTime startsAt, DateTime endsAt, string? room,
+        CancellationToken cancellationToken = default)
+    {
+        title = (title ?? string.Empty).Trim();
+        room = (room ?? string.Empty).Trim();
+        if (title.Length is 0 or > 200 || room.Length > 128)
+        {
+            throw new ArgumentException("Il titolo è obbligatorio (massimo 200 caratteri).");
+        }
+
+        if (endsAt <= startsAt)
+        {
+            throw new ArgumentException("L'orario di fine deve essere successivo a quello di inizio.");
+        }
+
+        logger.LogInformation("Adding a service session to event {EventId}.", eventId);
+        await using var connection = await connections.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("""
+            INSERT INTO community.EventSessions
+                (EventID, SessionizeSessionID, Title, Description, StartsAt, EndsAt, Room, IsService)
+            VALUES (@eventId, @sessionId, @title, N'', @startsAt, @endsAt, @room, 1);
+            """, connection);
+        command.Parameters.Add("@eventId", SqlDbType.Int).Value = eventId;
+        command.Parameters.Add("@sessionId", SqlDbType.NVarChar, 80).Value = $"svc-{Guid.NewGuid():N}";
+        command.Parameters.Add("@title", SqlDbType.NVarChar, 512).Value = title;
+        command.Parameters.Add("@startsAt", SqlDbType.DateTimeOffset).Value = ItalyTime.FromLocal(startsAt);
+        command.Parameters.Add("@endsAt", SqlDbType.DateTimeOffset).Value = ItalyTime.FromLocal(endsAt);
+        command.Parameters.Add("@room", SqlDbType.NVarChar, 128).Value = room;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>Deletes a service session entered by hand (never a Sessionize one).</summary>
+    public async Task<bool> DeleteServiceSessionAsync(int eventId, string sessionId, CancellationToken cancellationToken = default)
+    {
+        logger.LogInformation("Deleting a service session of event {EventId}.", eventId);
+        await using var connection = await connections.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("""
+            DELETE FROM community.EventSessions
+            WHERE EventID = @eventId AND SessionizeSessionID = @sessionId
+              AND IsService = 1 AND SessionizeSessionID LIKE N'svc-%';
+            """, connection);
+        command.Parameters.Add("@eventId", SqlDbType.Int).Value = eventId;
+        command.Parameters.Add("@sessionId", SqlDbType.NVarChar, 80).Value = sessionId;
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     public async Task<int> GetEventSpeakerCountAsync(

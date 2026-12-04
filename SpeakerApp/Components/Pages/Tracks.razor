@@ -81,10 +81,8 @@
 </div>
 
 @code {
-    private sealed record Room(string Name, IReadOnlyList<Session> Sessions);
-
     private IReadOnlyList<MyEventItem>? events;
-    private IReadOnlyList<Room> rooms = [];
+    private IReadOnlyList<AgendaRoom> rooms = [];
     private HashSet<string> mine = [];
     private int selectedEventId;
     private int selectedRoom;
@@ -123,11 +121,7 @@
         {
             mine = events!.First(item => item.EventId == selectedEventId).Sessions.Select(s => s.SessionId).ToHashSet(StringComparer.Ordinal);
             var sessions = await EventCatalog.GetSessionsAsync(selectedEventId);
-            rooms = sessions
-                .GroupBy(session => string.IsNullOrWhiteSpace(session.Room) ? "Aula da definire" : session.Room)
-                .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
-                .Select(group => new Room(group.Key, group.OrderBy(session => session.StartsAt).ToList()))
-                .ToList();
+            rooms = AgendaRoom.Build(sessions.ToArray());
             // Si parte dall'aula in cui hai una sessione.
             var own = rooms.ToList().FindIndex(room => room.Sessions.Any(IsMine));
             selectedRoom = own >= 0 ? own : 0;

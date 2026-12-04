@@ -95,7 +95,7 @@
         new("tshirts", "Maglie speaker", null)
     ];
 
-    private static readonly string[] UserHeaders = ["Cognome", "Nome", "Email", "Stato", "Check-in", "Pizza", "Lattosio"];
+    private static readonly string[] UserHeaders = ["Cognome", "Nome", "Email", "Iscritto il", "Stato", "Check-in", "Pizza", "Lattosio"];
 
     private IReadOnlyList<EventDefinition> events = [];
     private int selectedEventId;
@@ -108,6 +108,12 @@
     private IReadOnlyList<(string Name, string? Size)> tshirts = [];
     private ReportTable? cachedTable;
     private string? cachedTableKey;
+
+    [SupplyParameterFromQuery(Name = "eventId")]
+    public int? RequestedEventId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? RequestedTab { get; set; }
 
     private EventDefinition? SelectedEvent => events.FirstOrDefault(item => item.Id == selectedEventId);
     private string CurrentLabel => AllReports.First(report => report.Key == activeTab).Label;
@@ -131,7 +137,14 @@
     protected override async Task OnInitializedAsync()
     {
         events = (await EventCatalog.GetAllAsync()).OrderByDescending(item => item.EventDate).ToArray();
-        selectedEventId = (events.FirstOrDefault(item => item.IsCurrent) ?? events.FirstOrDefault())?.Id ?? 0;
+        selectedEventId = (events.FirstOrDefault(item => item.Id == RequestedEventId)
+            ?? events.FirstOrDefault(item => item.IsCurrent)
+            ?? events.FirstOrDefault())?.Id ?? 0;
+        if (AllReports.Any(report => report.Key == RequestedTab))
+        {
+            activeTab = RequestedTab!;
+        }
+
         await LoadAsync();
     }
 
@@ -178,24 +191,28 @@
         item.LastName ?? string.Empty,
         item.FirstName ?? string.Empty,
         item.Email,
+        item.RegisteredAt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
         StatusLabel(item.Status),
         item.CheckedInAt is { } at ? at.ToItaly().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : string.Empty,
         item.IsEatingPizza ? "Sì" : "No",
         item.LactoseIntolerant ? "Intollerante" : string.Empty
     ];
 
+    // Newest registrations first; the grid can re-sort by any column.
+    private IEnumerable<EventAttendeeResponse> Newest => attendees.OrderByDescending(item => item.RegisteredAt);
+
     private ReportTable BuildTable(string key)
     {
         switch (key)
         {
             case "registered":
-                return new ReportTable(UserHeaders, attendees.Select(UserRow).ToArray());
+                return new ReportTable(UserHeaders, Newest.Select(UserRow).ToArray());
             case "awaiting":
-                return new ReportTable(UserHeaders, attendees.Where(item => item.Status == "AwaitingConfirmation").Select(UserRow).ToArray());
+                return new ReportTable(UserHeaders, Newest.Where(item => item.Status == "AwaitingConfirmation").Select(UserRow).ToArray());
             case "confirmed":
-                return new ReportTable(UserHeaders, attendees.Where(item => item.Status == "Registered").Select(UserRow).ToArray());
+                return new ReportTable(UserHeaders, Newest.Where(item => item.Status == "Registered").Select(UserRow).ToArray());
             case "lactose":
-                return new ReportTable(UserHeaders, attendees.Where(item => item.LactoseIntolerant).Select(UserRow).ToArray());
+                return new ReportTable(UserHeaders, Newest.Where(item => item.LactoseIntolerant).Select(UserRow).ToArray());
             case "sessions":
                 return new ReportTable(
                     ["Aula", "Inizio", "Titolo", "Speaker", "Video", "Slide", "GitHub"],

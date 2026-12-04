@@ -29,18 +29,44 @@ public sealed class SessionizeSyncService(ILogger<SessionizeSyncService> logger,
             throw new InvalidOperationException("Sessionize non ha restituito le aule dell'evento.");
         }
 
-        var speakerProfilesUri = new Uri(
-            sessionizeUri.AbsoluteUri[..sessionizeUri.AbsoluteUri.LastIndexOf("/view/All", StringComparison.OrdinalIgnoreCase)] + "/view/Speakers");
+        var viewBase = sessionizeUri.AbsoluteUri[..sessionizeUri.AbsoluteUri.LastIndexOf("/view/All", StringComparison.OrdinalIgnoreCase)] + "/view/";
+        var speakerProfilesUri = new Uri(viewBase + "Speakers");
         var speakerProfiles = await client.GetFromJsonAsync<SpeakerInfo[]>(speakerProfilesUri, cancellationToken)
             ?? throw new InvalidOperationException("Sessionize non ha restituito i profili dei relatori.");
         var speakerProfilesById = speakerProfiles.ToDictionary(speaker => speaker.Id);
         var rooms = sessionizeData.Rooms.ToDictionary(room => room.Id);
         var speakers = sessionizeData.Speakers.ToDictionary(speaker => speaker.Id);
+
+        // view/All non contiene le sessioni di servizio: si leggono dalla griglia. Se la griglia non risponde
+        // la sincronizzazione si ferma, altrimenti quelle già importate verrebbero ritirate.
+        var grid = await client.GetFromJsonAsync<SessionizeGridDay[]>(new Uri(viewBase + "GridSmart"), cancellationToken)
+            ?? throw new InvalidOperationException("Sessionize non ha restituito la griglia dell'evento.");
+        var knownIds = sessionizeData.Sessions.Select(session => session.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var gridRoom in grid.SelectMany(day => day.Rooms))
+        {
+            rooms.TryAdd(gridRoom.Id, new SessionizeAllRoom { Id = gridRoom.Id, Name = gridRoom.Name });
+            foreach (var session in gridRoom.Sessions.Where(session => session.IsServiceSession && knownIds.Add(session.Id)))
+            {
+                sessionizeData.Sessions.Add(new SessionizeAllSession
+                {
+                    Id = session.Id,
+                    Title = session.Title,
+                    Description = session.Description ?? string.Empty,
+                    StartsAt = session.StartsAt,
+                    EndsAt = session.EndsAt,
+                    IsServiceSession = true,
+                    IsPlenumSession = session.IsPlenumSession,
+                    RoomId = session.RoomId
+                });
+            }
+        }
+
+        // Le sessioni non ancora in calendario (senza orario) non entrano in agenda.
         var incoming = sessionizeData.Sessions
+            .Where(session => session.StartsAt is not null && session.EndsAt is not null)
             .Select(session => MapSession(session, rooms, speakers))
-            .Where(session => !session.IsServiceSession)
             .ToArray();
-        if (incoming.Length == 0)
+        if (!incoming.Any(session => !session.IsServiceSession))
         {
             throw new InvalidOperationException("Sessionize non ha restituito sessioni; l'agenda esistente è stata lasciata invariata.");
         }
@@ -148,6 +174,7 @@ public sealed class SessionizeSyncService(ILogger<SessionizeSyncService> logger,
             SET IsActive = 0, LastSyncedAt = community.LocalNow()
             WHERE EventID = @eventId
               AND IsActive = 1
+              AND SessionizeSessionID NOT LIKE N'svc-%' -- sessioni di servizio inserite a mano
               AND NOT EXISTS (
                   SELECT 1 FROM #SyncedSessions currentSessions
                   WHERE currentSessions.SessionizeSessionID = EventSessions.SessionizeSessionID);
@@ -185,7 +212,10 @@ public sealed class SessionizeSyncService(ILogger<SessionizeSyncService> logger,
         IReadOnlyDictionary<long, SessionizeAllRoom> rooms,
         IReadOnlyDictionary<Guid, SessionizeAllSpeaker> speakers)
     {
-        if (!rooms.TryGetValue(source.RoomId, out var room))
+        SessionizeAllRoom? room = null;
+        // Una sessione di servizio (o plenaria) può non avere un'aula: vale per tutte.
+        if (source.RoomId is long roomId && !rooms.TryGetValue(roomId, out room) ||
+            source.RoomId is null && !source.IsServiceSession && !source.IsPlenumSession)
         {
             throw new InvalidOperationException(
                 $"Sessionize ha restituito una sessione associata all'aula sconosciuta '{source.RoomId}'.");
@@ -210,12 +240,13 @@ public sealed class SessionizeSyncService(ILogger<SessionizeSyncService> logger,
             Id = source.Id,
             Title = source.Title,
             Description = source.Description,
-            StartsAt = source.StartsAt,
-            EndsAt = source.EndsAt,
+            StartsAt = ItalyTime.FromLocal(source.StartsAt!.Value),
+            EndsAt = ItalyTime.FromLocal(source.EndsAt!.Value),
             IsServiceSession = source.IsServiceSession,
             Speakers = sessionSpeakers,
-            RoomId = room.Id,
-            Room = room.Name
+            RoomId = room?.Id ?? 0,
+            // Le sessioni di servizio plenarie restano senza aula: l'agenda le mostra in tutte.
+            Room = room is null || (source.IsServiceSession && source.IsPlenumSession) ? string.Empty : room.Name
         };
     }
 
@@ -249,12 +280,12 @@ public sealed class SessionizeSyncService(ILogger<SessionizeSyncService> logger,
         await using var command = new SqlCommand("""
             UPDATE community.EventSessions
             SET Title = @title, Description = @description, StartsAt = @startsAt,
-                EndsAt = @endsAt, Room = @room, IsActive = 1, LastSyncedAt = community.LocalNow()
+                EndsAt = @endsAt, Room = @room, IsService = @isService, IsActive = 1, LastSyncedAt = community.LocalNow()
             WHERE EventID = @eventId AND SessionizeSessionID = @sessionId;
             IF @@ROWCOUNT = 0
                 INSERT INTO community.EventSessions
-                    (EventID, SessionizeSessionID, Title, Description, StartsAt, EndsAt, Room)
-                VALUES (@eventId, @sessionId, @title, @description, @startsAt, @endsAt, @room);
+                    (EventID, SessionizeSessionID, Title, Description, StartsAt, EndsAt, Room, IsService)
+                VALUES (@eventId, @sessionId, @title, @description, @startsAt, @endsAt, @room, @isService);
             """, connection, transaction);
         command.Parameters.Add("@eventId", SqlDbType.Int).Value = eventId;
         command.Parameters.Add("@sessionId", SqlDbType.NVarChar, 80).Value = sessionId;
@@ -263,6 +294,7 @@ public sealed class SessionizeSyncService(ILogger<SessionizeSyncService> logger,
         command.Parameters.Add("@startsAt", SqlDbType.DateTimeOffset).Value = session.StartsAt;
         command.Parameters.Add("@endsAt", SqlDbType.DateTimeOffset).Value = session.EndsAt;
         command.Parameters.Add("@room", SqlDbType.NVarChar, 128).Value = session.Room ?? string.Empty;
+        command.Parameters.Add("@isService", SqlDbType.Bit).Value = session.IsServiceSession;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

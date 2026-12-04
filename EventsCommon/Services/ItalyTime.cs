@@ -75,6 +75,14 @@ public static class ItalyTime
         return WindowsEquivalents.TryGetValue(value.Id, out var known) ? known : value.Id;
     }
 
+    /// <summary>
+    /// A wall-clock time without offset (as Sessionize publishes it) read as local time, whatever the server's zone.
+    /// A value that already carries an offset or is UTC is converted.
+    /// </summary>
+    public static DateTimeOffset FromLocal(DateTime value) => value.Kind == DateTimeKind.Unspecified
+        ? new DateTimeOffset(value, zone.GetUtcOffset(value))
+        : TimeZoneInfo.ConvertTime(new DateTimeOffset(value), zone);
+
     /// <summary>The same instant expressed in local time (with the right offset for summer / winter time).</summary>
     public static DateTimeOffset ToItaly(this DateTimeOffset value) => TimeZoneInfo.ConvertTime(value, zone);
 

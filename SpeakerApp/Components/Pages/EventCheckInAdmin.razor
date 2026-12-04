@@ -80,6 +80,7 @@
                                         <p>
                                             @(attendee.Status == "AwaitingConfirmation" ? "In attesa di conferma" :
                                                 attendee.CheckedInAt is null ? "Iscritto" : $"Check-in: {attendee.CheckedInAt.Value.ToItaly():HH:mm}")
+                                            <span> · iscrizione del @attendee.RegisteredAt.ToString("dd/MM/yyyy HH:mm")</span>
                                             @if (attendee.IsEatingPizza)
                                             {
                                                 <span> · Pizza@(attendee.LactoseIntolerant ? " · intolleranza al lattosio" : string.Empty)</span>

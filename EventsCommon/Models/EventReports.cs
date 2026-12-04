@@ -32,7 +32,7 @@ public sealed record ReportSpeakerRow(
     int Sessions);
 
 /// <summary>A person who can receive a message.</summary>
-public sealed record MailRecipient(string Email, string Name);
+public sealed record MailRecipient(string Email, string Name, int? UserId = null);
 
 /// <summary>Outcome of a bulk send.</summary>
-public sealed record MailSendResult(int Sent, int Failed);
+

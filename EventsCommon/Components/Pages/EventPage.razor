@@ -104,8 +104,8 @@ else
                                  tabindex="0">
                             @foreach (var session in room.Sessions)
                             {
-                                <article class="event-session">
-                                    <div class="event-session-time">@session.StartsAt.ToString("HH:mm")–@session.EndsAt.ToString("HH:mm")</div>
+                                <article class="event-session @(session.IsServiceSession ? "service" : null)">
+                                    <div class="event-session-time">@session.StartsAt.ToItaly().ToString("HH:mm")–@session.EndsAt.ToItaly().ToString("HH:mm")</div>
                                     <div class="event-session-details">
                                         <h4>@session.Title</h4>
                                         @if (session.Speakers?.Count > 0)
@@ -230,7 +230,7 @@ else
     private EventDefinition? eventInfo;
     private IReadOnlyList<Session> sessions = [];
     private IReadOnlyList<EventSponsor> sponsors = [];
-    private IReadOnlyList<RoomAgenda> rooms = [];
+    private IReadOnlyList<AgendaRoom> rooms = [];
     private Dictionary<Guid, EventSpeakerProfile> speakerProfiles = [];
     private EventSpeakerProfile? selectedSpeaker;
     private int selectedRoomIndex;
@@ -247,11 +247,7 @@ else
             return;
         }
 
-        rooms = sessions
-            .GroupBy(session => string.IsNullOrWhiteSpace(session.Room) ? "Aula da definire" : session.Room)
-            .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
-            .Select(group => new RoomAgenda(group.Key, group.OrderBy(session => session.StartsAt).ToArray()))
-            .ToArray();
+        rooms = AgendaRoom.Build(sessions.ToArray());
         selectedRoomIndex = 0;
         speakerProfiles = (await EventCatalog.GetEventSpeakersAsync(eventInfo.Id))
             .ToDictionary(speaker => speaker.Id);
@@ -302,8 +298,6 @@ else
             CloseSpeakerDialog();
         }
     }
-
-    private sealed record RoomAgenda(string Name, IReadOnlyList<Session> Sessions);
 
     private bool IsCallForPapersOpen()
     {

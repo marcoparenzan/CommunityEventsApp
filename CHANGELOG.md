@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-04
+
+- Gestione eventi: pulsante **Iscrizioni** su ogni evento (apre Report → Utenti registrati di quell'evento); gli elenchi mostrano la data di iscrizione, ordinabile, con le più recenti in cima.
+- Mail: bozze, invio di prova a indirizzi scritti a mano, cronologia di tutti gli invii con dettaglio dei destinatari, copia di un invio come modello, editor visuale con colori, link e immagini (email HTML più solo testo).
+- Mail: anche gli invii per evento passano dalla coda in background (tolto il limite di 500 destinatari).
+- Richiede `Provision.sql` e la pubblicazione di **entrambe** le app (CommunityApp serve le immagini).
+
+## 2026-12-03
+
+- Mail: **invio a tutta la community** (chi ha dato il consenso), in background con coda nel database, sospendi/riprendi/annulla. Richiede `Provision.sql` (tabelle `MailCampaigns`, `MailCampaignRecipients`).
+- Agenda e totem: **sessioni di servizio** (registrazione, keynote, coffee break, pizza time), inserite da Gestione eventi → "Sessioni e link" o importate da Sessionize (vista `GridSmart`, perché `view/All` non le contiene); senza aula compaiono in tutte le aule.
+- Sincronizzazione Sessionize: **corretto l'orario sbagliato di un'ora** quando il server è in UTC; il motivo di un errore ora viene mostrato.
+- Registrazione: chi parte da "Registrati" ritrova l'evento dopo l'accesso; pulsante "Invia di nuovo la conferma"; il check-in da QR non declassa più un iscritto confermato.
+- Limiti: per indirizzo IP alzati (`RateLimiting:RequestsPer15Minutes`), aggiunto il limite di 5 email ogni 15 minuti per indirizzo.
+- Mail massive: ritmo di 28 al minuto (`Email:Smtp:BulkMessagesPerMinute`), riconnessione e conteggio degli invii falliti.
+- Database: nuova colonna `EventSessions.IsService` e correzione degli orari salvati in UTC. **Eseguire `Provision.sql` prima di pubblicare.**
+
 ## 2026-10-14
 
 - Speaker per evento: nota "non vale come prenotazione" sull'albergo, voce **Altro** con campo "Se vuoi specifica", **taglia della maglia** (taglie europee, N/A) attiva solo se l'evento la raccoglie (flag, predefinito no), **link del gruppo WhatsApp speaker** per evento.

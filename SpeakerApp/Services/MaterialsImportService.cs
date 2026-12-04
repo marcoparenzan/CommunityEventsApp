@@ -168,7 +168,7 @@ public sealed class MaterialsImportService(ILogger<MaterialsImportService> logge
         var sessions = new List<SessionRow>();
         await using (var command = new SqlCommand("""
             SELECT SessionizeSessionID, Title, ISNULL(PresentationUrl, N''), ISNULL(RepositoryUrl, N'')
-            FROM community.EventSessions WHERE EventID = @eventId AND IsActive = 1;
+            FROM community.EventSessions WHERE EventID = @eventId AND IsActive = 1 AND IsService = 0;
             """, connection, transaction))
         {
             command.Parameters.Add("@eventId", SqlDbType.Int).Value = eventId;

@@ -58,6 +58,7 @@
                     @if (item.IsCurrent) { <strong>Corrente</strong> }
                     else if (item.IsPublished && !item.IsCancelled) { <button @onclick="() => RequestSetCurrent(item)">Imposta come corrente</button> }
                     <button @onclick="() => EditAsync(item)">Modifica</button>
+                    <a href="/reports?eventId=@item.Id&tab=registered">Iscrizioni</a>
                     <button @onclick="() => RequestSetPublished(item, !item.IsPublished)">
                         @(item.IsPublished ? "Rendi bozza" : "Pubblica")
                     </button>
@@ -80,7 +81,7 @@
                     }
                     <button @onclick="() => RequestSync(item)">Sincronizza Sessionize</button>
                     <button @onclick="() => ToggleSessionsAsync(item)">
-                        @(sessionEditorEventId == item.Id ? "Nascondi sessioni" : "Link sessioni")
+                        @(sessionEditorEventId == item.Id ? "Nascondi sessioni" : "Sessioni e link")
                     </button>
                     <button @onclick="() => TogglePizzaAsync(item)">
                         Calcolatore pizze
@@ -89,12 +90,13 @@
                 @if (sessionEditorEventId == item.Id)
                 {
                     <section class="admin-session-resources">
+                        <ServiceSessionsAdmin @key="item.Id" Event="item" Sessions="sessions" OnChanged="() => ReloadSessionsAsync(item.Id)" />
                         <h3>Video, slide e GitHub per sessione</h3>
-                        @if (sessions.Count == 0)
+                        @if (!sessions.Any(session => !session.IsServiceSession))
                         {
                             <p>Nessuna sessione sincronizzata. Configura Sessionize e avvia la sincronizzazione dell’evento.</p>
                         }
-                        @foreach (var room in sessions.GroupBy(session => session.Room).OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase))
+                        @foreach (var room in sessions.Where(session => !session.IsServiceSession).GroupBy(session => session.Room).OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase))
                         {
                             <h4 class="admin-session-room">@(string.IsNullOrWhiteSpace(room.Key) ? "Senza aula" : room.Key)</h4>
                             @foreach (var session in room.OrderBy(session => session.StartsAt).ThenBy(session => session.Title))
@@ -513,6 +515,8 @@
         sessionEditorEventId = item.Id;
         sessions = await EventCatalog.GetSessionsAsync(item.Id);
     }
+
+    private async Task ReloadSessionsAsync(int eventId) => sessions = await EventCatalog.GetSessionsAsync(eventId);
 
     private async Task SaveSessionResourcesAsync(EventDefinition item, Session session)
     {

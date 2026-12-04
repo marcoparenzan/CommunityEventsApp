@@ -13,6 +13,8 @@ public sealed class DatabaseResetService(ILogger<DatabaseResetService> logger, S
     // Children first, so foreign keys are never violated.
     private static readonly string[] TablesToClear =
     [
+        "MailCampaignRecipients",
+        "MailCampaigns",
         "EventRegistrationConfirmations",
         "UserEventRegistration",
         "UserConsentHistory",

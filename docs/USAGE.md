@@ -35,3 +35,23 @@ Un utente può cancellarsi dal profilo (vedi [FUNZIONALITA.md](FUNZIONALITA.md))
 
 - Aggiornamento schema dopo un rilascio: eseguire `Provision.sql` (vedi [DATABASE.md](DATABASE.md)).
 - Ambiente di prova da svuotare: endpoint di reset (solo sviluppo).
+
+## Sessioni di servizio
+
+Le iscrizioni di un evento si vedono da **Gestione eventi → Iscrizioni**: la colonna "Iscritto il" si ordina cliccando l'intestazione (all'apertura le più recenti sono in cima) ed è inclusa nell'XLSX.
+
+Da **Gestione eventi → Sessioni e link**: scegli un titolo (o un pulsante rapido), orario e aula, poi **Aggiungi**. "Tutte le aule" le mostra in ogni colonna dell'agenda e del totem. La sincronizzazione Sessionize non le tocca. Il totem già aperto va ricaricato per vedere le modifiche.
+
+## Mail
+
+**Mail** serve sia per tutta la community (solo chi ha il consenso, ricontrollato al momento dell'invio) sia per i gruppi di un evento.
+
+- **Bozze:** *Salva bozza*, poi *Apri* o *Elimina* dall'elenco.
+- **Invio di prova:** scrivi a mano l'indirizzo (fino a 5, separati da virgola) e premi *Invia prova*. Parte subito, con `[PROVA]` nell'oggetto e "Nome Cognome" al posto di `{nome}`.
+- **Testo:** editor visuale (titoli, grassetto, corsivo, colori, allineamento, elenchi, link, immagini). Segnaposto `{nome}` ed `{evento}`. Le email hanno anche una versione di solo testo.
+- **Immagini:** pulsante immagine dell'editor (non incollarle: verrebbero scartate); PNG, JPEG o GIF fino a 5 MB; PNG e JPEG vengono ridotti a 600 pixel di larghezza. Sono pubblicate su CommunityApp (`/media/{id}`): chi ha il link le vede. Alcuni programmi di posta le mostrano solo se il destinatario lo consente.
+- **Invio:** parte in background a circa 20 messaggi al minuto (1400 destinatari: circa 70 minuti); gli invii per evento passano davanti a quello alla community.
+- **Cronologia:** esito, testo e destinatari di ogni invio; *Sospendi*, *Riprendi* (ritenta anche i non riusciti), *Annulla invio*. Dopo 5 errori di fila l'invio si sospende da solo.
+- **Usa come modello:** copia oggetto, testo e destinatari in un nuovo messaggio.
+
+Su App Service serve **Always On**, altrimenti il sito può fermarsi durante un invio lungo (al riavvio l'invio riprende).

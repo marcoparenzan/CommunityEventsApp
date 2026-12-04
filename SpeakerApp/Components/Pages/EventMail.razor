@@ -1,11 +1,18 @@
 @page "/mail"
 @attribute [Authorize(Policy = "SuperUser")]
+@using System.Security.Claims
 @using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
 @using EventsCommon.Models
 @using EventsCommon.Services
 @inject EventCatalogService EventCatalog
 @inject EventMailService Mail
+@inject CommunityMailService Mailings
+@inject IConfiguration Configuration
+@inject AuthenticationStateProvider Authentication
 @inject ILogger<EventMail> Logger
+@inject IJSRuntime JS
 
 <PageTitle>Mail · 1nn0va</PageTitle>
 
@@ -16,13 +23,22 @@
     {
         <p class="account-message" role="@(isError ? "alert" : "status")">@message</p>
     }
-    @if (events.Count == 0)
-    {
-        <section class="account-card"><p>Non ci sono eventi configurati.</p></section>
-    }
-    else
-    {
-        <section class="account-card admin-mail">
+    <section class="account-card admin-mail">
+        <h3>@(draftId is null ? "Nuovo messaggio" : "Modifica bozza")</h3>
+        <label for="mail-audience">Destinatari</label>
+        <select id="mail-audience" @bind="audience" @bind:after="LoadRecipientsAsync">
+            <option value="@CommunityMailService.CommunityAudience">Tutta la community (chi ha dato il consenso)</option>
+            @if (events.Count > 0)
+            {
+                @foreach (var (key, label) in EventMailService.Audiences)
+                {
+                    <option value="@key">@label (di un evento)</option>
+                }
+            }
+        </select>
+
+        @if (!IsCommunity)
+        {
             <label for="mail-event">Evento</label>
             <select id="mail-event" @bind="selectedEventId" @bind:after="LoadRecipientsAsync">
                 @foreach (var item in events)
@@ -30,41 +46,110 @@
                     <option value="@item.Id">@item.EventDate · @item.Name@(item.IsCurrent ? " (corrente)" : string.Empty)</option>
                 }
             </select>
+        }
+        <p class="account-help">@RecipientCount destinatari: invio in background, circa @Minutes min.</p>
+        @if (!IsCommunity && recipients.Count > 0)
+        {
+            <details class="admin-mail-recipients">
+                <summary>Mostra destinatari</summary>
+                <ul>
+                    @foreach (var recipient in recipients.Take(200))
+                    {
+                        <li>@(string.IsNullOrWhiteSpace(recipient.Name) ? recipient.Email : $"{recipient.Name} <{recipient.Email}>")</li>
+                    }
+                </ul>
+            </details>
+        }
 
-            <label for="mail-audience">Destinatari</label>
-            <select id="mail-audience" @bind="audience" @bind:after="LoadRecipientsAsync">
-                @foreach (var (key, label) in EventMailService.Audiences)
-                {
-                    <option value="@key">@label</option>
-                }
-            </select>
-            <p class="account-help">@(recipients.Count) destinatari@(recipients.Count > EventMailService.MaxRecipients ? $" (massimo {EventMailService.MaxRecipients} per invio)" : string.Empty)</p>
-            @if (recipients.Count > 0)
+        <label for="mail-subject">Oggetto</label>
+        <input id="mail-subject" type="text" @bind="subject" maxlength="200" />
+
+        <label>Messaggio</label>
+        <div id="@EditorId" class="rich-editor"></div>
+        <p class="account-help">Segnaposto: {nome}@(IsCommunity ? "." : " e {evento}.") Il pulsante immagine accetta PNG, JPEG o GIF fino a 5 MB. In fondo a ogni email c’è l’indicazione su come disattivare le comunicazioni.</p>
+        <InputFile id="@ImageInputId" class="admin-mail-file" OnChange="UploadImageAsync" accept="image/png,image/jpeg,image/gif" />
+
+        <label for="mail-test">Invio di prova: scrivi l’indirizzo destinatario (fino a @CommunityMailService.MaxTestRecipients, separati da virgola)</label>
+        <input id="mail-test" type="text" @bind="testAddresses" />
+
+        <div class="admin-actions">
+            <button type="button" @onclick="SaveDraftAsync" disabled="@busy">Salva bozza</button>
+            <button type="button" @onclick="SendTestAsync" disabled="@busy">Invia prova</button>
+            <button type="button" @onclick="RequestSend" disabled="@(busy || RecipientCount == 0)">Invia</button>
+            <button type="button" @onclick="NewMessage" disabled="@busy">Nuovo messaggio</button>
+        </div>
+    </section>
+
+    @if (drafts.Count > 0)
+    {
+        <section class="account-card admin-mail">
+            <h3>Bozze</h3>
+            @foreach (var draft in drafts)
             {
+                <article class="admin-session-resource">
+                    <div>
+                        <h5>@draft.Subject</h5>
+                        <p>@AudienceText(draft)</p>
+                    </div>
+                    <div class="admin-actions">
+                        <button type="button" @onclick="() => OpenAsync(draft, asCopy: false)">Apri</button>
+                        <button type="button" @onclick="() => DeleteDraftAsync(draft.Id)">Elimina</button>
+                    </div>
+                </article>
+            }
+        </section>
+    }
+
+    <section class="account-card admin-mail">
+        <h3>Cronologia invii</h3>
+        @if (history.Count == 0)
+        {
+            <p class="account-help">Nessun invio.</p>
+        }
+        @foreach (var campaign in history)
+        {
+            <article class="admin-session-resource">
+                <div>
+                    <h5>@campaign.Subject</h5>
+                    <p>@campaign.CreatedAt.ToItaly().ToString("dd/MM/yyyy HH:mm") · @AudienceText(campaign)</p>
+                    <p>@StatusLabel(campaign.Status) · inviati @campaign.Sent di @campaign.Total@(campaign.Failed > 0 ? $", non riusciti {campaign.Failed}" : string.Empty)</p>
+                </div>
+                <div class="admin-actions">
+                    <button type="button" @onclick="() => ToggleDetailsAsync(campaign.Id)">@(openCampaignId == campaign.Id ? "Chiudi" : "Dettagli")</button>
+                    <button type="button" @onclick="() => OpenAsync(campaign, asCopy: true)">Usa come modello</button>
+                    @if (campaign.Status is "Sending" or "Paused")
+                    {
+                        <button type="button" @onclick='() => SetStatusAsync(campaign.Id, campaign.Status == "Sending" ? "Paused" : "Sending")'>@(campaign.Status == "Sending" ? "Sospendi" : "Riprendi")</button>
+                        <button type="button" @onclick='() => SetStatusAsync(campaign.Id, "Cancelled")'>Annulla invio</button>
+                    }
+                </div>
+            </article>
+            @if (openCampaignId == campaign.Id)
+            {
+                <div class="admin-mail-preview">@((MarkupString)MailContent.Clean(campaign.Body))</div>
                 <details class="admin-mail-recipients">
-                    <summary>Mostra destinatari</summary>
+                    <summary>Destinatari (i primi 200; prima i non riusciti)</summary>
                     <ul>
-                        @foreach (var recipient in recipients.Take(200))
+                        @foreach (var row in details)
                         {
-                            <li>@(string.IsNullOrWhiteSpace(recipient.Name) ? recipient.Email : $"{recipient.Name} <{recipient.Email}>")</li>
+                            <li>@row.Email · @RowStatus(row)</li>
                         }
                     </ul>
                 </details>
             }
-
-            <label for="mail-subject">Oggetto</label>
-            <input id="mail-subject" type="text" @bind="subject" maxlength="200" />
-
-            <label for="mail-body">Messaggio</label>
-            <textarea id="mail-body" @bind="body" rows="10" maxlength="10000"></textarea>
-            <p class="account-help">Non ricevono il messaggio le persone che hanno disattivato le comunicazioni sugli eventi o cancellato l’account. Ogni email include in fondo l’indicazione su come disattivarle o cancellarsi.</p>
-            <p class="account-help">Testo semplice. Puoi usare {nome} (nome del destinatario) e {evento} (nome dell’evento).</p>
-
-            <div class="admin-mail-actions">
-                <button class="event-button" type="button" @onclick="RequestSend" disabled="@(busy || recipients.Count == 0)">Invia</button>
-            </div>
-        </section>
-    }
+        }
+        <div class="admin-actions">
+            <button type="button" @onclick="LoadListsAsync">Aggiorna</button>
+            @if (page > 0)
+            {
+                <button type="button" @onclick="() => ChangePageAsync(-1)">Più recenti</button>
+            }
+            @if (history.Count == PageSize)
+            {
+                <button type="button" @onclick="() => ChangePageAsync(1)">Meno recenti</button>
+            }
+        </div>
+    </section>
 </main>
 </div>
 
@@ -73,7 +158,7 @@
     <div class="admin-event-dialog-backdrop" @onclick="CancelSend">
         <section class="admin-event-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="admin-mail-dialog-title" @onclick:stopPropagation>
             <h2 id="admin-mail-dialog-title">Inviare il messaggio?</h2>
-            <p>“@subject” verrà inviato a @recipients.Count destinatari (@AudienceLabel) di @SelectedEvent?.Name. L’operazione non si può annullare.</p>
+            <p>“@subject” verrà inviato a @RecipientCount destinatari (@(IsCommunity ? "tutta la community" : $"{Label(audience)} di {SelectedEvent?.Name}")). I messaggi già partiti non si possono richiamare.</p>
             <div class="admin-event-dialog-actions">
                 <button type="button" @onclick="CancelSend" disabled="@busy">Annulla</button>
                 <button type="button" @onclick="ConfirmSendAsync" disabled="@busy">@(busy ? "Invio…" : "Invia")</button>
@@ -83,75 +168,268 @@
 }
 
 @code {
+    private const int PageSize = 10;
+    private const string EditorId = "mail-editor";
+    private const string ImageInputId = "mail-image";
+
     private IReadOnlyList<EventDefinition> events = [];
     private IReadOnlyList<MailRecipient> recipients = [];
+    private IReadOnlyList<MailCampaignInfo> drafts = [];
+    private IReadOnlyList<MailCampaignInfo> history = [];
+    private IReadOnlyList<MailRecipientStatus> details = [];
     private int selectedEventId;
+    private int communityCount;
+    private int? draftId;
+    private int? openCampaignId;
+    private int page;
     private string audience = "all";
+    private string subject = string.Empty;
+    private string body = string.Empty;
+    private string testAddresses = string.Empty;
+    private string message = string.Empty;
+    private bool isError;
+    private bool busy;
+    private bool confirming;
 
     [SupplyParameterFromQuery(Name = "eventId")]
     public int? RequestedEventId { get; set; }
 
     [SupplyParameterFromQuery(Name = "audience")]
     public string? RequestedAudience { get; set; }
-    private string subject = string.Empty;
-    private string body = string.Empty;
-    private string message = string.Empty;
-    private bool isError;
-    private bool busy;
-    private bool confirming;
 
+    private bool IsCommunity => audience == CommunityMailService.CommunityAudience;
+    private int RecipientCount => IsCommunity ? communityCount : recipients.Count;
+    private int Minutes => Math.Max(1, RecipientCount / Math.Max(1, CommunityMailWorker.MessagesPerMinute(Configuration)));
     private EventDefinition? SelectedEvent => events.FirstOrDefault(item => item.Id == selectedEventId);
-    private string AudienceLabel => EventMailService.Audiences.FirstOrDefault(item => item.Key == audience).Label ?? audience;
+
+    private static string Label(string key) => EventMailService.Audiences.FirstOrDefault(item => item.Key == key).Label ?? key;
+
+    private static string AudienceText(MailCampaignInfo campaign) => campaign.Audience == CommunityMailService.CommunityAudience
+        ? "Tutta la community"
+        : $"{Label(campaign.Audience)} · {campaign.EventName}";
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "Sending" => "In corso",
+        "Paused" => "Sospeso",
+        "Cancelled" => "Annullato",
+        _ => "Completato"
+    };
+
+    private static string RowStatus(MailRecipientStatus row) => row switch
+    {
+        { FailedAt: not null } => "non riuscito",
+        { SentAt: { } sentAt } => $"inviato {sentAt.ToItaly():dd/MM HH:mm}",
+        _ => "non inviato"
+    };
 
     protected override async Task OnInitializedAsync()
     {
+        testAddresses = (await Authentication.GetAuthenticationStateAsync()).User.FindFirstValue(ClaimTypes.Email) ?? string.Empty;
         events = (await EventCatalog.GetAllAsync()).OrderByDescending(item => item.EventDate).ToArray();
         selectedEventId = (events.FirstOrDefault(item => item.Id == RequestedEventId)
             ?? events.FirstOrDefault(item => item.IsCurrent)
             ?? events.FirstOrDefault())?.Id ?? 0;
-        if (EventMailService.Audiences.Any(item => item.Key == RequestedAudience))
+        if (RequestedAudience == CommunityMailService.CommunityAudience
+            || EventMailService.Audiences.Any(item => item.Key == RequestedAudience))
         {
             audience = RequestedAudience!;
         }
 
         await LoadRecipientsAsync();
+        await LoadListsAsync();
     }
 
-    private async Task LoadRecipientsAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (selectedEventId == 0)
+        if (!firstRender)
         {
-            recipients = [];
             return;
         }
 
         try
         {
-            recipients = await Mail.GetRecipientsAsync(selectedEventId, audience);
+            await JS.InvokeVoidAsync("eventsRichText.initMail", EditorId, ImageInputId);
         }
         catch (Exception exception)
         {
-            Logger.LogError(exception, "Could not load mail recipients for event {EventId}.", selectedEventId);
-            recipients = [];
+            Logger.LogError(exception, "Could not start the mail editor.");
+            message = "L'editor non è disponibile: ricarica la pagina.";
+            isError = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ReadEditorAsync() => body = await JS.InvokeAsync<string>("eventsRichText.getHtml", EditorId);
+
+    // Every action reports its outcome in the message at the top of the page.
+    private async Task RunAsync(Func<Task> action)
+    {
+        message = string.Empty;
+        isError = false;
+        busy = true;
+        try
+        {
+            await action();
+        }
+        catch (ArgumentException exception)
+        {
+            message = exception.Message;
+            isError = true;
+        }
+        catch (EmailDeliveryException exception)
+        {
+            Logger.LogError(exception, "Mail not sent.");
+            message = $"Invio non riuscito: {exception.Message}";
+            isError = true;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Mail page operation failed.");
+            message = "Operazione non riuscita. Riprova tra poco.";
+            isError = true;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task LoadListsAsync() => RunAsync(ReloadAsync);
+
+    private async Task ReloadAsync()
+    {
+        drafts = await Mailings.GetDraftsAsync();
+        history = await Mailings.GetHistoryAsync(page * PageSize, PageSize);
+        if (openCampaignId is { } id)
+        {
+            details = await Mailings.GetRecipientStatusAsync(id);
+        }
+    }
+
+    private async Task LoadRecipientsAsync()
+    {
+        recipients = [];
+        try
+        {
+            if (IsCommunity)
+            {
+                communityCount = await Mailings.CountRecipientsAsync();
+            }
+            else if (selectedEventId != 0)
+            {
+                recipients = await Mail.GetRecipientsAsync(selectedEventId, audience);
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not load the mail recipients.");
+            communityCount = 0;
             message = "Non è stato possibile caricare i destinatari.";
             isError = true;
         }
     }
 
-    private void RequestSend()
+    private async Task SaveAsync()
+    {
+        await ReadEditorAsync();
+        draftId = await Mailings.SaveDraftAsync(draftId, subject, body, audience, selectedEventId == 0 ? null : selectedEventId);
+    }
+
+    private Task SaveDraftAsync() => RunAsync(async () =>
+    {
+        await SaveAsync();
+        message = "Bozza salvata.";
+        await ReloadAsync();
+    });
+
+    private Task SendTestAsync() => RunAsync(async () =>
+    {
+        await ReadEditorAsync();
+        var count = await Mailings.SendTestAsync(testAddresses, subject, body, IsCommunity ? string.Empty : SelectedEvent?.Name ?? string.Empty);
+        message = $"Prova inviata a {count} indirizzi.";
+    });
+
+    private Task DeleteDraftAsync(int id) => RunAsync(async () =>
+    {
+        await Mailings.DeleteDraftAsync(id);
+        if (draftId == id)
+        {
+            draftId = null;
+        }
+
+        await ReloadAsync();
+    });
+
+    private async Task OpenAsync(MailCampaignInfo campaign, bool asCopy)
+    {
+        draftId = asCopy ? null : campaign.Id;
+        subject = campaign.Subject;
+        body = campaign.Body;
+        await JS.InvokeVoidAsync("eventsRichText.setHtml", EditorId, MailContent.Clean(body));
+        audience = campaign.Audience;
+        if (campaign.EventId is { } eventId && events.Any(item => item.Id == eventId))
+        {
+            selectedEventId = eventId;
+        }
+
+        message = asCopy ? "Copia pronta: modificala e salvala come bozza o inviala." : "Bozza aperta.";
+        isError = false;
+        await LoadRecipientsAsync();
+    }
+
+    private async Task NewMessage()
+    {
+        draftId = null;
+        subject = body = message = string.Empty;
+        await JS.InvokeVoidAsync("eventsRichText.setHtml", EditorId, string.Empty);
+    }
+
+    private Task UploadImageAsync(InputFileChangeEventArgs args) => RunAsync(async () =>
+    {
+        if (args.File.Size > CommunityMailService.MaximumImageBytes)
+        {
+            throw new ArgumentException("L'immagine non può superare 5 MB.");
+        }
+
+        using var buffer = new MemoryStream();
+        await using (var upload = args.File.OpenReadStream(CommunityMailService.MaximumImageBytes))
+        {
+            await upload.CopyToAsync(buffer);
+        }
+
+        var url = await Mailings.AddImageAsync(buffer.ToArray(), args.File.Name);
+        await JS.InvokeVoidAsync("eventsRichText.insertImage", EditorId, url);
+    });
+
+    private async Task ToggleDetailsAsync(int id)
+    {
+        openCampaignId = openCampaignId == id ? null : id;
+        details = [];
+        await LoadListsAsync();
+    }
+
+    private async Task ChangePageAsync(int delta)
+    {
+        page = Math.Max(0, page + delta);
+        openCampaignId = null;
+        await LoadListsAsync();
+    }
+
+    private Task SetStatusAsync(int campaignId, string status) => RunAsync(async () =>
+    {
+        await Mailings.SetStatusAsync(campaignId, status);
+        await ReloadAsync();
+    });
+
+    private async Task RequestSend()
     {
         message = string.Empty;
         isError = false;
+        await ReadEditorAsync();
         if (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(body))
         {
             message = "Oggetto e messaggio sono obbligatori.";
-            isError = true;
-            return;
-        }
-
-        if (recipients.Count > EventMailService.MaxRecipients)
-        {
-            message = $"Troppi destinatari: il massimo per invio è {EventMailService.MaxRecipients}.";
             isError = true;
             return;
         }
@@ -169,46 +447,22 @@
 
     private async Task ConfirmSendAsync()
     {
-        if (SelectedEvent is not { } eventInfo || busy)
+        if (busy)
         {
             return;
         }
 
-        busy = true;
-        try
+        await RunAsync(async () =>
         {
-            var result = await Mail.SendAsync(eventInfo, audience, subject, body);
-            message = result.Failed == 0
-                ? $"Messaggio inviato a {result.Sent} destinatari."
-                : $"Messaggio inviato a {result.Sent} destinatari; {result.Failed} invii non riusciti.";
-            isError = result.Failed > 0;
-            if (result.Sent > 0)
-            {
-                subject = string.Empty;
-                body = string.Empty;
-            }
-        }
-        catch (ArgumentException exception)
-        {
-            message = exception.Message;
-            isError = true;
-        }
-        catch (EmailDeliveryException exception)
-        {
-            Logger.LogError(exception, "Could not send bulk mail for event {EventId}.", eventInfo.Id);
-            message = $"Invio non riuscito: {exception.Message}";
-            isError = true;
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Unexpected bulk mail failure for event {EventId}.", eventInfo.Id);
-            message = "Invio non riuscito. Riprova tra poco.";
-            isError = true;
-        }
-        finally
-        {
-            busy = false;
-            confirming = false;
-        }
+            // The audience is read again now: registrations may have changed since the page was opened.
+            var targets = IsCommunity ? null : await Mail.GetRecipientsAsync(selectedEventId, audience);
+            await SaveAsync();
+            await Mailings.QueueAsync(draftId!.Value, targets);
+            await NewMessage();
+            page = 0;
+            message = "Invio avviato in background: segui l'avanzamento nella cronologia.";
+            await ReloadAsync();
+        });
+        confirming = false;
     }
 }

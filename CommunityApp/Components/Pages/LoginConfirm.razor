@@ -34,6 +34,7 @@
 @code {
     [SupplyParameterFromQuery(Name = "email")] public string? Email { get; set; }
     [SupplyParameterFromQuery(Name = "pin")] public string? Pin { get; set; }
+    [SupplyParameterFromQuery(Name = "eventId")] public int? EventId { get; set; }
 
     private string message = string.Empty;
     private bool isError;
@@ -48,7 +49,7 @@
             var result = await JS.InvokeAsync<ClientResponse>("eventsAccount.verifyPin", new { email = Email, pin = Pin });
             if (result.Ok)
             {
-                Navigation.NavigateTo("/account", forceLoad: true);
+                Navigation.NavigateTo(EventId is > 0 ? $"/account?eventId={EventId}" : "/account", forceLoad: true);
                 return;
             }
 

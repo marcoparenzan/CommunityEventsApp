@@ -31,7 +31,7 @@ public sealed class EventReportService(SqlConnectionFactory connections)
                    ISNULL(SUM(CASE WHEN ISNULL(PresentationUrl, N'') <> N'' THEN 1 ELSE 0 END), 0),
                    ISNULL(SUM(CASE WHEN ISNULL(RepositoryUrl, N'') <> N'' THEN 1 ELSE 0 END), 0)
             FROM community.EventSessions
-            WHERE EventID = @eventId AND IsActive = 1;
+            WHERE EventID = @eventId AND IsActive = 1 AND IsService = 0;
             """, connection);
         command.Parameters.Add("@eventId", SqlDbType.Int).Value = eventId;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -70,7 +70,7 @@ public sealed class EventReportService(SqlConnectionFactory connections)
                    CASE WHEN ISNULL(s.PresentationUrl, N'') <> N'' THEN 1 ELSE 0 END,
                    CASE WHEN ISNULL(s.RepositoryUrl, N'') <> N'' THEN 1 ELSE 0 END
             FROM community.EventSessions s
-            WHERE s.EventID = @eventId AND s.IsActive = 1
+            WHERE s.EventID = @eventId AND s.IsActive = 1 AND s.IsService = 0
             ORDER BY s.Room, s.StartsAt, s.Title;
             """, connection);
         command.Parameters.Add("@eventId", SqlDbType.Int).Value = eventId;

@@ -95,29 +95,28 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Participant", policy =>
         policy.RequireAuthenticatedUser().RequireClaim("account_type", "participant"));
 });
+// I limiti per indirizzo IP devono lasciare passare un'intera sala dietro lo stesso Wi-Fi; l'abuso verso un
+// singolo indirizzo email è limitato dai servizi (5 email ogni 15 minuti).
+var permits = builder.Configuration.GetValue("RateLimiting:RequestsPer15Minutes", 150);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("pin", context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 5,
-                Window = TimeSpan.FromMinutes(15),
-                QueueLimit = 0,
-                AutoReplenishment = true
-            }));
-    options.AddPolicy("event-email-confirmation", context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 5,
-                Window = TimeSpan.FromMinutes(15),
-                QueueLimit = 0,
-                AutoReplenishment = true
-            }));
+    options.OnRejected = async (context, cancellationToken) =>
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new { message = "Troppe richieste da questa rete: attendi qualche minuto e riprova." }, cancellationToken);
+    foreach (var policy in new[] { "pin", "event-email-confirmation" })
+    {
+        options.AddPolicy(policy, context =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = permits,
+                    Window = TimeSpan.FromMinutes(15),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                }));
+    }
 });
 builder.Services.AddEventsCommon();
 builder.Services.AddScoped<UserAuthenticationService>();
@@ -176,6 +175,7 @@ app.MapPost("/api/auth/request-pin", async (
             request.Email,
             request.AllowEventNotifications,
             $"{context.Request.Scheme}://{context.Request.Host}",
+            request.EventId,
             cancellationToken);
         return Results.Ok(new { message = "Se l'indirizzo è valido, il codice è stato inviato via email." });
     }

@@ -4,10 +4,8 @@ using EventsCommon.Models;
 
 namespace SpeakerApp.Services;
 
-public sealed class EventMailService(ILogger<EventMailService> logger, SqlConnectionFactory connections, SmtpEmailSender emailSender)
+public sealed class EventMailService(SqlConnectionFactory connections)
 {
-    public const int MaxRecipients = 500;
-
     public static readonly IReadOnlyList<(string Key, string Label)> Audiences =
     [
         ("all", "Utenti registrati"),
@@ -29,7 +27,7 @@ public sealed class EventMailService(ILogger<EventMailService> logger, SqlConnec
         {
             sql = """
                 SELECT DISTINCT account.EMail,
-                       LTRIM(RTRIM(ISNULL(account.FirstName, N'') + N' ' + ISNULL(account.LastName, N'')))
+                       LTRIM(RTRIM(ISNULL(account.FirstName, N'') + N' ' + ISNULL(account.LastName, N''))), CAST(NULL AS int)
                 FROM community.EventSpeakers sp
                 INNER JOIN community.Speakers account ON account.ID = sp.SpeakerID
                 WHERE sp.EventID = @eventId AND account.EMail LIKE N'%_@_%.__%'
@@ -50,7 +48,7 @@ public sealed class EventMailService(ILogger<EventMailService> logger, SqlConnec
             };
             sql = $"""
                 SELECT DISTINCT users.EMail,
-                       LTRIM(RTRIM(ISNULL(users.FirstName, N'') + N' ' + ISNULL(users.LastName, N'')))
+                       LTRIM(RTRIM(ISNULL(users.FirstName, N'') + N' ' + ISNULL(users.LastName, N''))), users.ID
                 FROM community.UserEventRegistration registration
                 INNER JOIN community.Users users ON users.ID = registration.UserID
                 WHERE registration.EventID = @eventId AND {filter}
@@ -68,49 +66,9 @@ public sealed class EventMailService(ILogger<EventMailService> logger, SqlConnec
         var recipients = new List<MailRecipient>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            recipients.Add(new MailRecipient(reader.GetString(0), reader.GetString(1)));
+            recipients.Add(new MailRecipient(reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetInt32(2)));
         }
 
         return recipients;
-    }
-
-    public async Task<MailSendResult> SendAsync(
-        EventDefinition eventInfo,
-        string audience,
-        string subject,
-        string body,
-        CancellationToken cancellationToken = default)
-    {
-        logger.LogInformation("Sending a bulk email to an event audience.");
-        subject = (subject ?? string.Empty).Trim();
-        body = (body ?? string.Empty).Trim();
-        if (subject.Length is 0 or > 200)
-        {
-            throw new ArgumentException("L'oggetto è obbligatorio e non può superare 200 caratteri.");
-        }
-
-        if (body.Length is 0 or > 10_000)
-        {
-            throw new ArgumentException("Il messaggio è obbligatorio e non può superare 10.000 caratteri.");
-        }
-
-        var recipients = await GetRecipientsAsync(eventInfo.Id, audience, cancellationToken);
-        if (recipients.Count == 0)
-        {
-            throw new ArgumentException("Nessun destinatario per la selezione scelta.");
-        }
-
-        if (recipients.Count > MaxRecipients)
-        {
-            throw new ArgumentException($"Troppi destinatari ({recipients.Count}): il massimo per invio è {MaxRecipients}.");
-        }
-
-        return await emailSender.SendBulkAsync(
-            recipients,
-            subject.Replace("{evento}", eventInfo.Name, StringComparison.OrdinalIgnoreCase),
-            recipient => body
-                .Replace("{evento}", eventInfo.Name, StringComparison.OrdinalIgnoreCase)
-                .Replace("{nome}", recipient.Name, StringComparison.OrdinalIgnoreCase),
-            cancellationToken);
     }
 }

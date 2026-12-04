@@ -141,92 +141,22 @@ public sealed class SmtpEmailSender(ILogger<SmtpEmailSender> logger, IConfigurat
         }
     }
 
-    public async Task<MailSendResult> SendBulkAsync(
-        IReadOnlyList<MailRecipient> recipients,
-        string subject,
-        Func<MailRecipient, string> bodyFor,
-        CancellationToken cancellationToken = default)
+    /// <summary>One message of a mailing (plain text plus HTML), with the usual unsubscribe footer.</summary>
+    public async Task SendNewsletterAsync(string recipient, string subject, string text, string html, CancellationToken cancellationToken = default)
     {
-        logger.LogInformation("Sending a bulk email.");
-        using var client = new SmtpClient { Timeout = 20_000 };
-        var sent = 0;
-        var failed = 0;
-        try
+        var message = new MimeMessage();
+        message.From.Add(MailboxAddress.Parse(GetFromAddress()));
+        message.To.Add(MailboxAddress.Parse(recipient));
+        message.Subject = subject;
+        var footer = Footer();
+        message.Body = new BodyBuilder
         {
-            await ConnectAsync(client, cancellationToken);
-            var from = MailboxAddress.Parse(GetFromAddress());
-            foreach (var recipient in recipients)
-            {
-                try
-                {
-                    var message = new MimeMessage();
-                    message.From.Add(from);
-                    message.To.Add(string.IsNullOrWhiteSpace(recipient.Name)
-                        ? MailboxAddress.Parse(recipient.Email)
-                        : new MailboxAddress(recipient.Name, recipient.Email));
-                    message.Subject = subject;
-                    message.Body = new TextPart("plain") { Text = bodyFor(recipient) + Footer() };
-                    await client.SendAsync(message, cancellationToken);
-                    sent++;
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception) when (client.IsConnected)
-                {
-                    failed++;
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (EmailDeliveryException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new EmailDeliveryException("Errore durante l'invio delle email.", ex);
-        }
-        finally
-        {
-            if (client.IsConnected)
-            {
-                await client.DisconnectAsync(true, CancellationToken.None);
-            }
-        }
-
-        return new MailSendResult(sent, failed);
-    }
-
-    private async Task ConnectAsync(SmtpClient client, CancellationToken cancellationToken)
-    {
-        var host = configuration["Email:Smtp:SMTPHostName"];
-        var portValue = configuration["Email:Smtp:SMTPPort"];
-        var username = configuration["Email:Smtp:Username"];
-        var password = configuration["Email:Smtp:Password"];
-
-        if (string.IsNullOrWhiteSpace(host))
-        {
-            throw new EmailDeliveryException("Configura Email:Smtp:SMTPHostName (impostazione Email__Smtp__SMTPHostName su Azure).");
-        }
-
-        if (!int.TryParse(portValue, out var port) || port is < 1 or > 65535)
-        {
-            throw new EmailDeliveryException("Email:Smtp:SMTPPort deve essere una porta valida.");
-        }
-
-        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
-        {
-            throw new EmailDeliveryException(
-                "Configura Email:Smtp:Username e Email:Smtp:Password (secrets.json in sviluppo, impostazioni Email__Smtp__Username e Email__Smtp__Password su Azure).");
-        }
-
-        await client.ConnectAsync(host, port, SecureSocketOptions.StartTls, cancellationToken);
-        await client.AuthenticateAsync(username, password, cancellationToken);
+            TextBody = text + footer,
+            HtmlBody = "<!doctype html><html><body style=\"font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.5\">" +
+                       html + "<p style=\"color:#666;font-size:12px\">" +
+                       System.Net.WebUtility.HtmlEncode(footer.Trim()) + "</p></body></html>"
+        }.ToMessageBody();
+        await SendAsync(message, cancellationToken);
     }
 
     private string GetFromAddress()

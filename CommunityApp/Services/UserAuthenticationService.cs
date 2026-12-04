@@ -18,6 +18,7 @@ public sealed class UserAuthenticationService(ILogger<UserAuthenticationService>
     IConfiguration configuration)
 {
     private const int MaximumPinAttempts = 5;
+    private const int MaximumPinEmailsPerQuarterHour = 5;
     private const int ConsentChangedLogTypeId = 1001;
     private const string ConsentType = "EventNotifications";
     private const string PolicyVersion = "1";
@@ -28,6 +29,7 @@ public sealed class UserAuthenticationService(ILogger<UserAuthenticationService>
         string? email,
         bool allowEventNotifications,
         string? loginBaseUrl = null,
+        int? eventId = null,
         CancellationToken cancellationToken = default)
     {
         logger.LogInformation("A login PIN was requested.");
@@ -70,6 +72,18 @@ public sealed class UserAuthenticationService(ILogger<UserAuthenticationService>
                 }
             }
 
+            await using (var recent = new SqlCommand("""
+                SELECT COUNT(*) FROM community.EmailPinChallenges
+                WHERE UserID = @userId AND CreatedAt > DATEADD(minute, -15, community.LocalNow());
+                """, connection, transaction))
+            {
+                recent.Parameters.Add("@userId", SqlDbType.Int).Value = userId;
+                if (Convert.ToInt32(await recent.ExecuteScalarAsync(cancellationToken)) >= MaximumPinEmailsPerQuarterHour)
+                {
+                    throw new ArgumentException("Abbiamo già inviato diversi codici a questo indirizzo: controlla anche la posta indesiderata e riprova tra 15 minuti.");
+                }
+            }
+
             await using (var invalidate = new SqlCommand("""
                 UPDATE community.EmailPinChallenges SET ConsumedAt = community.LocalNow()
                 WHERE UserID = @userId AND ConsumedAt IS NULL;
@@ -91,7 +105,7 @@ public sealed class UserAuthenticationService(ILogger<UserAuthenticationService>
 
         var loginUrl = string.IsNullOrWhiteSpace(loginBaseUrl)
             ? null
-            : $"{loginBaseUrl.TrimEnd('/')}/account/confirm?email={Uri.EscapeDataString(normalizedEmail)}&pin={pin}";
+            : $"{loginBaseUrl.TrimEnd('/')}/account/confirm?email={Uri.EscapeDataString(normalizedEmail)}&pin={pin}{(eventId is > 0 ? $"&eventId={eventId}" : string.Empty)}";
         await emailSender.SendPinAsync(normalizedEmail, pin, loginUrl, cancellationToken);
     }
 
@@ -498,7 +512,7 @@ public sealed class UserAuthenticationService(ILogger<UserAuthenticationService>
         }
 
         var normalized = email.Trim().ToLowerInvariant();
-        if (normalized.Length > 64)
+        if (normalized.Length > 128)
         {
             throw new ArgumentException("Indirizzo email non valido.");
         }

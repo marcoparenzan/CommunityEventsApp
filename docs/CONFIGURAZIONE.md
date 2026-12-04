@@ -19,6 +19,8 @@ La cartella può essere cambiata con la variabile d'ambiente `EVENTAPP_CONFIG_PA
 | `Application:SpeakerBaseUrl` | – | no | Chiave legacy |
 | `Application:TimeZone` | entrambe | no | Fuso orario IANA o Windows; default `Europe/Rome` |
 | `Email:Smtp:SMTPHostName` / `SMTPPort` / `Username` / `Password` / `FromAddress` | entrambe | sì per le email | Server SMTP e mittente autorizzato |
+| `RateLimiting:RequestsPer15Minutes` | entrambe | no | Richieste ogni 15 minuti per indirizzo IP; default 150 (CommunityApp), 30 (SpeakerApp) |
+| `Email:Smtp:CommunityMessagesPerMinute` | SpeakerApp | no | Ritmo dell'invio a tutta la community, default 20; 0 = senza pause |
 | `Authentication:PinHashKey` | entrambe | sì | Chiave segreta dell'HMAC dei PIN; cambiarla invalida tutti i PIN |
 | `Authentication:SessionHours` | entrambe | no | Durata sessione da browser, default 24 |
 | `Authentication:InstalledSessionDays` | entrambe | no | Durata sessione da PWA installata, default 90 |

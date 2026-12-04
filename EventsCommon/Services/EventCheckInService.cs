@@ -14,6 +14,8 @@ public sealed class EventCheckInService(
     IWebHostEnvironment environment,
     ILogger<EventCheckInService> logger)
 {
+    private const int MaximumEmailsPerQuarterHour = 5;
+
     public Task<EventCheckInResponse> RequestSelfCheckInAsync(
         Guid eventToken,
         string? email,
@@ -239,7 +241,8 @@ public sealed class EventCheckInService(
         await using var connection = await connections.OpenAsync(cancellationToken);
         await using var command = new SqlCommand("""
             SELECT registration.ID, users.EMail, users.FirstName, users.LastName, registration.Status,
-                   registration.IsEatingPizza, registration.LactoseIntolerant, registration.CheckedInAt
+                   registration.IsEatingPizza, registration.LactoseIntolerant, registration.CheckedInAt,
+                   registration.RegistrationDate
             FROM community.UserEventRegistration registration
             INNER JOIN community.Users users ON users.ID = registration.UserID
             WHERE registration.EventID = @eventId
@@ -259,7 +262,8 @@ public sealed class EventCheckInService(
                 reader.GetString(4),
                 reader.GetBoolean(5),
                 reader.GetBoolean(6),
-                reader.IsDBNull(7) ? null : reader.GetDateTimeOffset(7)));
+                reader.IsDBNull(7) ? null : reader.GetDateTimeOffset(7),
+                reader.GetDateTime(8)));
         }
 
         return attendees;
@@ -650,6 +654,24 @@ public sealed class EventCheckInService(
             return new(false, "L'utente risulta già iscritto a questo evento.");
         }
 
+        // Un check-in richiesto da chi è già confermato non deve toccare l'iscrizione: se l'email non arriva
+        // o non viene confermata, la persona resta iscritta (e lo staff può fare il check-in manuale).
+        var keepRegistration = purpose == "CheckIn" && existingStatus == "Registered";
+
+        // Evita che qualcuno riempia di email l'indirizzo di un'altra persona.
+        await using (var recent = new SqlCommand("""
+            SELECT COUNT(*) FROM community.EventRegistrationConfirmations
+            WHERE UserID = @userId AND CreatedAt > DATEADD(minute, -15, community.LocalNow());
+            """, connection, transaction))
+        {
+            recent.Parameters.Add("@userId", SqlDbType.Int).Value = userId;
+            if (Convert.ToInt32(await recent.ExecuteScalarAsync(cancellationToken)) >= MaximumEmailsPerQuarterHour)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return new(false, "Abbiamo già inviato diverse email a questo indirizzo: controlla anche la posta indesiderata e riprova tra 15 minuti.");
+            }
+        }
+
         if (registrationId == 0)
         {
             await using var insertRegistration = new SqlCommand("""
@@ -662,7 +684,7 @@ public sealed class EventCheckInService(
             AddRegistrationParameters(insertRegistration, userId, resolvedEventId, isEatingPizza, lactoseIntolerant);
             registrationId = Convert.ToInt32(await insertRegistration.ExecuteScalarAsync(cancellationToken));
         }
-        else
+        else if (!keepRegistration)
         {
             await using var updateRegistration = new SqlCommand("""
                 UPDATE community.UserEventRegistration
@@ -707,7 +729,8 @@ public sealed class EventCheckInService(
                 confirmationUrl,
                 purpose == "CheckIn",
                 cancellationToken);
-            return new(true, "Ti abbiamo inviato un link di conferma. Il check-in sarà completato solo dopo averlo aperto entro 30 minuti.");
+            var what = purpose == "CheckIn" ? "Il check-in sarà completo" : "L'iscrizione sarà completa";
+            return new(true, $"Ti abbiamo inviato un link di conferma a {normalizedEmail}. {what} solo dopo averlo aperto e confermato entro 30 minuti.");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -716,7 +739,9 @@ public sealed class EventCheckInService(
                 "Could not send the {Purpose} confirmation email for event {EventId}.",
                 purpose,
                 resolvedEventId);
-            return new(false, "Non è stato possibile inviare l'email: l'iscrizione resta in attesa e il check-in non è confermato.", true);
+            return new(false, purpose == "CheckIn"
+                ? "Non è stato possibile inviare l'email: il check-in non è confermato. Chiedi allo staff."
+                : "Non è stato possibile inviare l'email: l'iscrizione resta in attesa. Riprova tra poco con \"Invia di nuovo la conferma\".", true);
         }
     }
 

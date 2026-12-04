@@ -27,14 +27,14 @@
         else
         {
             <div class="totem-rooms">
-                @foreach (var roomGroup in sessions.GroupBy(item => string.IsNullOrWhiteSpace(item.Room) ? "Aula da definire" : item.Room).OrderBy(group => group.Key))
+                @foreach (var room in AgendaRoom.Build(sessions.ToArray()))
                 {
                     <section class="totem-room">
-                        <h3>@roomGroup.Key</h3>
-                        @foreach (var session in roomGroup.OrderBy(item => item.StartsAt))
+                        <h3>@room.Name</h3>
+                        @foreach (var session in room.Sessions)
                         {
-                            <article>
-                                <time>@session.StartsAt.ToString("HH:mm")–@session.EndsAt.ToString("HH:mm")</time>
+                            <article class="@(session.IsServiceSession ? "service" : null)">
+                                <time>@session.StartsAt.ToItaly().ToString("HH:mm")–@session.EndsAt.ToItaly().ToString("HH:mm")</time>
                                 <h4>@session.Title</h4>
                                 @if (session.Speakers?.Count > 0)
                                 {

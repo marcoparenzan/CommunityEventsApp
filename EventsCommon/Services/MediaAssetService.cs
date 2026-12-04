@@ -15,7 +15,8 @@ public sealed class MediaAssetService(SqlConnectionFactory connections)
             FROM community.MediaAssets m
             WHERE m.ID = @id
               AND (
-                  EXISTS (
+                  m.IsMailImage = 1
+                  OR EXISTS (
                       SELECT 1 FROM community.Sponsors s
                       INNER JOIN community.EventSponsors es ON es.SponsorID = s.ID
                       INNER JOIN community.Events e ON e.ID = es.EventID

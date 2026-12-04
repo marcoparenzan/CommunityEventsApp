@@ -106,12 +106,15 @@ builder.Services.AddAuthorization(options =>
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new { message = "Troppe richieste da questa rete: attendi qualche minuto e riprova." }, cancellationToken);
     options.AddPolicy("pin", context =>
         RateLimitPartition.GetFixedWindowLimiter(
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = 5,
+                PermitLimit = builder.Configuration.GetValue("RateLimiting:RequestsPer15Minutes", 30),
                 Window = TimeSpan.FromMinutes(15),
                 QueueLimit = 0,
                 AutoReplenishment = true
@@ -133,6 +136,8 @@ builder.Services.AddScoped<SponsorAdminService>();
 builder.Services.AddScoped<EventTemplateService>();
 builder.Services.AddScoped<SessionCoverService>();
 builder.Services.AddScoped<EventMailService>();
+builder.Services.AddSingleton<CommunityMailService>();
+builder.Services.AddHostedService<CommunityMailWorker>();
 builder.Services.AddHttpClient("Sessionize", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(20);
@@ -571,8 +576,16 @@ app.MapPost("/api/speaker/events/{eventId:int}/sync", async (
     SessionizeSyncService sync,
     CancellationToken cancellationToken) =>
 {
-    var count = await sync.SyncAsync(eventId, cancellationToken);
-    return Results.Ok(new { synchronizedSessions = count });
+    try
+    {
+        var count = await sync.SyncAsync(eventId, cancellationToken);
+        return Results.Ok(new { synchronizedSessions = count });
+    }
+    catch (Exception exception) when (exception is InvalidOperationException or HttpRequestException or System.Text.Json.JsonException)
+    {
+        // Il motivo (URL errato, agenda vuota, Sessionize non raggiungibile) deve arrivare a chi preme il pulsante.
+        return Results.Json(new { message = exception.Message }, statusCode: StatusCodes.Status409Conflict);
+    }
 })
     .RequireAuthorization("SuperUser")
     .WithName("SyncEventSessions")

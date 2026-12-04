@@ -696,3 +696,14 @@ html { scroll-behavior: smooth; }
 
 .checkin-poster-code { margin: 6px 0 0; color: #4e526e; font-size: 14px; }
 .checkin-poster-generate { max-width: 640px; margin: 32px auto; }
+
+/* Sessioni di servizio: registrazione, keynote, coffee break, pizza time. */
+.event-session.service { background: #f3f1d8; }
+.totem-room article.service { background: #f3f1d8; }
+.admin-mail-preview { margin: 8px 0; padding: 14px; border: 1px dashed #9eada7; overflow-wrap: anywhere; }
+.admin-mail-preview img, .admin-mail .ql-editor img { max-width: 100%; height: auto; }
+.admin-mail-preview p { margin: 0; }
+.admin-mail .admin-mail-file { display: none; }
+.admin-mail .ql-toolbar input, .admin-mail .ql-tooltip input { width: auto; min-height: 0; }
+.admin-mail .ql-container { height: auto; }
+.admin-mail .ql-editor { min-height: 280px; }
