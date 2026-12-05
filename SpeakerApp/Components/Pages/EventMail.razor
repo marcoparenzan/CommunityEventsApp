@@ -19,76 +19,31 @@
 <div class="account-site">
 <AccountTopbar />
 <main class="admin-shell">
-    @if (!string.IsNullOrWhiteSpace(message))
+    @if (!editorOpen && !string.IsNullOrWhiteSpace(message))
     {
         <p class="account-message" role="@(isError ? "alert" : "status")">@message</p>
     }
-    <section class="account-card admin-mail">
-        <h3>@(draftId is null ? "Nuovo messaggio" : "Modifica bozza")</h3>
-        <label for="mail-audience">Destinatari</label>
-        <select id="mail-audience" @bind="audience" @bind:after="LoadRecipientsAsync">
-            <option value="@CommunityMailService.CommunityAudience">Tutta la community (chi ha dato il consenso)</option>
-            @if (events.Count > 0)
-            {
-                @foreach (var (key, label) in EventMailService.Audiences)
-                {
-                    <option value="@key">@label (di un evento)</option>
-                }
-            }
-        </select>
+    <div class="admin-events-heading">
+        <h2>Mail</h2>
+        <button type="button" class="admin-event-create-button" @onclick="NewMessage">Nuovo messaggio</button>
+    </div>
+    <nav class="admin-letter-tabs" role="tablist" aria-label="Mail">
+        <button type="button" role="tab" class="@(showDrafts ? null : "active")" aria-selected="@(!showDrafts)" @onclick="() => showDrafts = false">Invii</button>
+        <button type="button" role="tab" class="@(showDrafts ? "active" : null)" aria-selected="@showDrafts" @onclick="() => showDrafts = true">Bozze (@drafts.Count)</button>
+    </nav>
 
-        @if (!IsCommunity)
-        {
-            <label for="mail-event">Evento</label>
-            <select id="mail-event" @bind="selectedEventId" @bind:after="LoadRecipientsAsync">
-                @foreach (var item in events)
-                {
-                    <option value="@item.Id">@item.EventDate · @item.Name@(item.IsCurrent ? " (corrente)" : string.Empty)</option>
-                }
-            </select>
-        }
-        <p class="account-help">@RecipientCount destinatari: invio in background, circa @Minutes min.</p>
-        @if (!IsCommunity && recipients.Count > 0)
-        {
-            <details class="admin-mail-recipients">
-                <summary>Mostra destinatari</summary>
-                <ul>
-                    @foreach (var recipient in recipients.Take(200))
-                    {
-                        <li>@(string.IsNullOrWhiteSpace(recipient.Name) ? recipient.Email : $"{recipient.Name} <{recipient.Email}>")</li>
-                    }
-                </ul>
-            </details>
-        }
-
-        <label for="mail-subject">Oggetto</label>
-        <input id="mail-subject" type="text" @bind="subject" maxlength="200" />
-
-        <label>Messaggio</label>
-        <div id="@EditorId" class="rich-editor"></div>
-        <p class="account-help">Segnaposto: {nome}@(IsCommunity ? "." : " e {evento}.") Il pulsante immagine accetta PNG, JPEG o GIF fino a 5 MB. In fondo a ogni email c’è l’indicazione su come disattivare le comunicazioni.</p>
-        <InputFile id="@ImageInputId" class="admin-mail-file" OnChange="UploadImageAsync" accept="image/png,image/jpeg,image/gif" />
-
-        <label for="mail-test">Invio di prova: scrivi l’indirizzo destinatario (fino a @CommunityMailService.MaxTestRecipients, separati da virgola)</label>
-        <input id="mail-test" type="text" @bind="testAddresses" />
-
-        <div class="admin-actions">
-            <button type="button" @onclick="SaveDraftAsync" disabled="@busy">Salva bozza</button>
-            <button type="button" @onclick="SendTestAsync" disabled="@busy">Invia prova</button>
-            <button type="button" @onclick="RequestSend" disabled="@(busy || RecipientCount == 0)">Invia</button>
-            <button type="button" @onclick="NewMessage" disabled="@busy">Nuovo messaggio</button>
-        </div>
-    </section>
-
-    @if (drafts.Count > 0)
+    @if (showDrafts)
     {
-        <section class="account-card admin-mail">
-            <h3>Bozze</h3>
+        <div class="admin-speaker-list">
+            @if (drafts.Count == 0)
+            {
+                <p>Nessuna bozza.</p>
+            }
             @foreach (var draft in drafts)
             {
-                <article class="admin-session-resource">
+                <article class="admin-speaker-row">
                     <div>
-                        <h5>@draft.Subject</h5>
+                        <strong>@(string.IsNullOrWhiteSpace(draft.Subject) ? "(senza oggetto)" : draft.Subject)</strong>
                         <p>@AudienceText(draft)</p>
                     </div>
                     <div class="admin-actions">
@@ -97,48 +52,49 @@
                     </div>
                 </article>
             }
-        </section>
+        </div>
     }
-
-    <section class="account-card admin-mail">
-        <h3>Cronologia invii</h3>
-        @if (history.Count == 0)
-        {
-            <p class="account-help">Nessun invio.</p>
-        }
-        @foreach (var campaign in history)
-        {
-            <article class="admin-session-resource">
-                <div>
-                    <h5>@campaign.Subject</h5>
-                    <p>@campaign.CreatedAt.ToItaly().ToString("dd/MM/yyyy HH:mm") · @AudienceText(campaign)</p>
-                    <p>@StatusLabel(campaign.Status) · inviati @campaign.Sent di @campaign.Total@(campaign.Failed > 0 ? $", non riusciti {campaign.Failed}" : string.Empty)</p>
-                </div>
-                <div class="admin-actions">
-                    <button type="button" @onclick="() => ToggleDetailsAsync(campaign.Id)">@(openCampaignId == campaign.Id ? "Chiudi" : "Dettagli")</button>
-                    <button type="button" @onclick="() => OpenAsync(campaign, asCopy: true)">Usa come modello</button>
-                    @if (campaign.Status is "Sending" or "Paused")
-                    {
-                        <button type="button" @onclick='() => SetStatusAsync(campaign.Id, campaign.Status == "Sending" ? "Paused" : "Sending")'>@(campaign.Status == "Sending" ? "Sospendi" : "Riprendi")</button>
-                        <button type="button" @onclick='() => SetStatusAsync(campaign.Id, "Cancelled")'>Annulla invio</button>
-                    }
-                </div>
-            </article>
-            @if (openCampaignId == campaign.Id)
+    else
+    {
+        <div class="admin-speaker-list">
+            @if (history.Count == 0)
             {
-                <div class="admin-mail-preview">@((MarkupString)MailContent.Clean(campaign.Body))</div>
-                <details class="admin-mail-recipients">
-                    <summary>Destinatari (i primi 200; prima i non riusciti)</summary>
-                    <ul>
-                        @foreach (var row in details)
-                        {
-                            <li>@row.Email · @RowStatus(row)</li>
-                        }
-                    </ul>
-                </details>
+                <p>Nessun invio.</p>
             }
-        }
-        <div class="admin-actions">
+            @foreach (var campaign in history)
+            {
+                <article class="admin-speaker-row">
+                    <div>
+                        <strong>@campaign.Subject</strong>
+                        <p>@campaign.CreatedAt.ToItaly().ToString("dd/MM/yyyy HH:mm") · @AudienceText(campaign)</p>
+                        <p>@StatusLabel(campaign.Status) · inviati @campaign.Sent di @campaign.Total@(campaign.Failed > 0 ? $", non riusciti {campaign.Failed}" : string.Empty)</p>
+                    </div>
+                    <div class="admin-actions">
+                        <button type="button" @onclick="() => ToggleDetailsAsync(campaign.Id)">@(openCampaignId == campaign.Id ? "Chiudi" : "Dettagli")</button>
+                        <button type="button" @onclick="() => OpenAsync(campaign, asCopy: true)">Usa come modello</button>
+                        @if (campaign.Status is "Sending" or "Paused")
+                        {
+                            <button type="button" @onclick='() => SetStatusAsync(campaign.Id, campaign.Status == "Sending" ? "Paused" : "Sending")'>@(campaign.Status == "Sending" ? "Sospendi" : "Riprendi")</button>
+                            <button type="button" @onclick='() => SetStatusAsync(campaign.Id, "Cancelled")'>Annulla invio</button>
+                        }
+                    </div>
+                </article>
+                @if (openCampaignId == campaign.Id)
+                {
+                    <div class="admin-mail-preview">@((MarkupString)MailContent.Clean(campaign.Body))</div>
+                    <details class="admin-mail-recipients">
+                        <summary>Destinatari (i primi 200; prima i non riusciti)</summary>
+                        <ul>
+                            @foreach (var row in details)
+                            {
+                                <li>@row.Email · @RowStatus(row)</li>
+                            }
+                        </ul>
+                    </details>
+                }
+            }
+        </div>
+        <div class="admin-actions admin-mail-list-actions">
             <button type="button" @onclick="LoadListsAsync">Aggiorna</button>
             @if (page > 0)
             {
@@ -149,9 +105,75 @@
                 <button type="button" @onclick="() => ChangePageAsync(1)">Meno recenti</button>
             }
         </div>
-    </section>
+    }
 </main>
 </div>
+
+@if (editorOpen)
+{
+    <div class="admin-event-dialog-backdrop">
+        <section class="admin-event-dialog admin-mail admin-mail-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-mail-editor-title">
+            <button class="admin-event-dialog-close" type="button" aria-label="Chiudi" @onclick="CloseEditorAsync" disabled="@busy">×</button>
+            <h2 id="admin-mail-editor-title">@(draftId is null ? "Nuovo messaggio" : "Modifica bozza")</h2>
+            <label for="mail-audience">Destinatari</label>
+            <select id="mail-audience" @bind="audience" @bind:after="LoadRecipientsAsync">
+                <option value="@CommunityMailService.CommunityAudience">Tutta la community (chi ha dato il consenso)</option>
+                @if (events.Count > 0)
+                {
+                    @foreach (var (key, label) in EventMailService.Audiences)
+                    {
+                        <option value="@key">@label (di un evento)</option>
+                    }
+                }
+            </select>
+
+            @if (!IsCommunity)
+            {
+                <label for="mail-event">Evento</label>
+                <select id="mail-event" @bind="selectedEventId" @bind:after="LoadRecipientsAsync">
+                    @foreach (var item in events)
+                    {
+                        <option value="@item.Id">@item.EventDate · @item.Name@(item.IsCurrent ? " (corrente)" : string.Empty)</option>
+                    }
+                </select>
+            }
+            <p class="account-help">@RecipientCount destinatari: invio in background, circa @Minutes min.</p>
+            @if (!IsCommunity && recipients.Count > 0)
+            {
+                <details class="admin-mail-recipients">
+                    <summary>Mostra destinatari</summary>
+                    <ul>
+                        @foreach (var recipient in recipients.Take(200))
+                        {
+                            <li>@(string.IsNullOrWhiteSpace(recipient.Name) ? recipient.Email : $"{recipient.Name} <{recipient.Email}>")</li>
+                        }
+                    </ul>
+                </details>
+            }
+
+            <label for="mail-subject">Oggetto</label>
+            <input id="mail-subject" type="text" @bind="subject" maxlength="200" />
+
+            <label>Messaggio</label>
+            <div id="@EditorId" class="rich-editor"></div>
+            <p class="account-help">Segnaposto: {nome}@(IsCommunity ? "." : " e {evento}.") Il pulsante immagine accetta PNG, JPEG o GIF fino a 5 MB. In fondo a ogni email c’è l’indicazione su come disattivare le comunicazioni.</p>
+            <InputFile id="@ImageInputId" class="admin-mail-file" OnChange="UploadImageAsync" accept="image/png,image/jpeg,image/gif" />
+
+            <label for="mail-test">Invio di prova: scrivi l’indirizzo destinatario (fino a @CommunityMailService.MaxTestRecipients, separati da virgola)</label>
+            <input id="mail-test" type="text" @bind="testAddresses" />
+            @if (!string.IsNullOrWhiteSpace(message))
+            {
+                <p class="account-message" role="@(isError ? "alert" : "status")">@message</p>
+            }
+            <div class="admin-actions">
+                <button type="button" @onclick="CloseEditorAsync" disabled="@busy">Chiudi</button>
+                <button type="button" @onclick="SaveDraftAsync" disabled="@(busy || !editorReady)">Salva bozza</button>
+                <button type="button" @onclick="SendTestAsync" disabled="@(busy || !editorReady)">Invia prova</button>
+                <button type="button" @onclick="RequestSend" disabled="@(busy || !editorReady || RecipientCount == 0)">Invia</button>
+            </div>
+        </section>
+    </div>
+}
 
 @if (confirming)
 {
@@ -190,6 +212,12 @@
     private bool isError;
     private bool busy;
     private bool confirming;
+    private bool showDrafts;
+    private bool editorOpen;
+    private bool editorPending;
+    private bool editorReady;
+    private string savedSubject = string.Empty;
+    private string savedBody = string.Empty;
 
     [SupplyParameterFromQuery(Name = "eventId")]
     public int? RequestedEventId { get; set; }
@@ -238,18 +266,31 @@
 
         await LoadRecipientsAsync();
         await LoadListsAsync();
+
+        // Arriving from a report ("Invia email") the editor opens with that audience.
+        if (RequestedAudience is not null)
+        {
+            ShowEditor();
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
+        // The editor lives in the dialog, so it is created each time the dialog opens.
+        if (!editorPending || !editorOpen)
         {
             return;
         }
 
+        editorPending = false;
         try
         {
             await JS.InvokeVoidAsync("eventsRichText.initMail", EditorId, ImageInputId);
+            await JS.InvokeVoidAsync("eventsRichText.setHtml", EditorId, MailContent.Clean(body));
+            await ReadEditorAsync();
+            (savedSubject, savedBody) = (subject, body);
+            editorReady = true;
+            StateHasChanged();
         }
         catch (Exception exception)
         {
@@ -339,6 +380,7 @@
     private Task SaveDraftAsync() => RunAsync(async () =>
     {
         await SaveAsync();
+        (savedSubject, savedBody) = (subject, body);
         message = "Bozza salvata.";
         await ReloadAsync();
     });
@@ -361,28 +403,52 @@
         await ReloadAsync();
     });
 
+    private void ShowEditor()
+    {
+        editorOpen = editorPending = true;
+        editorReady = false;
+    }
+
     private async Task OpenAsync(MailCampaignInfo campaign, bool asCopy)
     {
         draftId = asCopy ? null : campaign.Id;
         subject = campaign.Subject;
         body = campaign.Body;
-        await JS.InvokeVoidAsync("eventsRichText.setHtml", EditorId, MailContent.Clean(body));
         audience = campaign.Audience;
         if (campaign.EventId is { } eventId && events.Any(item => item.Id == eventId))
         {
             selectedEventId = eventId;
         }
 
-        message = asCopy ? "Copia pronta: modificala e salvala come bozza o inviala." : "Bozza aperta.";
+        message = asCopy ? "Copia pronta: modificala e salvala come bozza o inviala." : string.Empty;
         isError = false;
         await LoadRecipientsAsync();
+        ShowEditor();
     }
 
     private async Task NewMessage()
     {
         draftId = null;
         subject = body = message = string.Empty;
-        await JS.InvokeVoidAsync("eventsRichText.setHtml", EditorId, string.Empty);
+        isError = false;
+        await LoadRecipientsAsync();
+        ShowEditor();
+    }
+
+    private async Task CloseEditorAsync()
+    {
+        if (editorReady)
+        {
+            await ReadEditorAsync();
+            if ((subject, body) != (savedSubject, savedBody)
+                && !await JS.InvokeAsync<bool>("confirm", "Chiudere senza salvare le modifiche?"))
+            {
+                return;
+            }
+        }
+
+        editorOpen = editorReady = false;
+        message = string.Empty;
     }
 
     private Task UploadImageAsync(InputFileChangeEventArgs args) => RunAsync(async () =>
@@ -458,7 +524,9 @@
             var targets = IsCommunity ? null : await Mail.GetRecipientsAsync(selectedEventId, audience);
             await SaveAsync();
             await Mailings.QueueAsync(draftId!.Value, targets);
-            await NewMessage();
+            draftId = null;
+            editorOpen = editorReady = false;
+            showDrafts = false;
             page = 0;
             message = "Invio avviato in background: segui l'avanzamento nella cronologia.";
             await ReloadAsync();

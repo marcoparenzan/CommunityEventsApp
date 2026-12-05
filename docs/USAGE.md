@@ -46,7 +46,8 @@ Da **Gestione eventi → Sessioni e link**: scegli un titolo (o un pulsante rapi
 
 **Mail** serve sia per tutta la community (solo chi ha il consenso, ricontrollato al momento dell'invio) sia per i gruppi di un evento.
 
-- **Bozze:** *Salva bozza*, poi *Apri* o *Elimina* dall'elenco.
+- **Elenchi:** la pagina ha le schede *Invii* e *Bozze*. *Nuovo messaggio* apre la finestra di scrittura; chiudendola con modifiche non salvate viene chiesta conferma.
+- **Bozze:** *Salva bozza*, poi *Apri* o *Elimina* dalla scheda *Bozze*.
 - **Invio di prova:** scrivi a mano l'indirizzo (fino a 5, separati da virgola) e premi *Invia prova*. Parte subito, con `[PROVA]` nell'oggetto e "Nome Cognome" al posto di `{nome}`.
 - **Testo:** editor visuale (titoli, grassetto, corsivo, colori, allineamento, elenchi, link, immagini). Segnaposto `{nome}` ed `{evento}`. Le email hanno anche una versione di solo testo.
 - **Immagini:** pulsante immagine dell'editor (non incollarle: verrebbero scartate); PNG, JPEG o GIF fino a 5 MB; PNG e JPEG vengono ridotti a 600 pixel di larghezza. Sono pubblicate su CommunityApp (`/media/{id}`): chi ha il link le vede. Alcuni programmi di posta le mostrano solo se il destinatario lo consente.

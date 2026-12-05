@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05
+
+- Pagine di gestione più larghe; righe di utenti, speaker e sponsor allineate (dati a sinistra, comandi a destra).
+- Mail: elenco con schede Invii e Bozze; il messaggio si scrive in una finestra aperta da "Nuovo messaggio".
+
 ## 2026-12-04
 
 - Gestione eventi: pulsante **Iscrizioni** su ogni evento (apre Report → Utenti registrati di quell'evento); gli elenchi mostrano la data di iscrizione, ordinabile, con le più recenti in cima.
