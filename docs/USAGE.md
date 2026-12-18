@@ -46,6 +46,7 @@ Da **Gestione eventi → Sessioni e link**: scegli un titolo (o un pulsante rapi
 
 **Mail** serve sia per tutta la community (solo chi ha il consenso, ricontrollato al momento dell'invio) sia per i gruppi di un evento.
 
+- **Gruppi per evento:** oltre ai registrati (confermati, non confermati, check-in…) c'è **Community non iscritta all'evento**: tutta la community con consenso meno chi ha già un'iscrizione attiva; chi ha annullato la riceve. Il numero dei destinatari è mostrato prima dell'invio.
 - **Elenchi:** la pagina ha le schede *Invii* e *Bozze*. *Nuovo messaggio* apre la finestra di scrittura; chiudendola con modifiche non salvate viene chiesta conferma.
 - **Bozze:** *Salva bozza*, poi *Apri* o *Elimina* dalla scheda *Bozze*.
 - **Invio di prova:** scrivi a mano l'indirizzo (fino a 5, separati da virgola) e premi *Invia prova*. Parte subito, con `[PROVA]` nell'oggetto e "Nome Cognome" al posto di `{nome}`.

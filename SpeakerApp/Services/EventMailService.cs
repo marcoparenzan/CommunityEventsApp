@@ -14,7 +14,8 @@ public sealed class EventMailService(SqlConnectionFactory connections)
         ("lactose", "Utenti intolleranti al lattosio"),
         ("checkedin", "Con check-in effettuato"),
         ("notcheckedin", "Confermati senza check-in"),
-        ("speakers", "Speaker dell'evento")
+        ("speakers", "Speaker dell'evento"),
+        ("unregistered", "Community non iscritta all'evento")
     ];
 
     public async Task<IReadOnlyList<MailRecipient>> GetRecipientsAsync(
@@ -32,6 +33,22 @@ public sealed class EventMailService(SqlConnectionFactory connections)
                 INNER JOIN community.Speakers account ON account.ID = sp.SpeakerID
                 WHERE sp.EventID = @eventId AND account.EMail LIKE N'%_@_%.__%'
                 ORDER BY account.EMail;
+                """;
+        }
+        else if (audience == "unregistered")
+        {
+            // The community (with consent) minus whoever already has a live registration for the event:
+            // someone who cancelled can be invited again.
+            sql = """
+                SELECT users.EMail,
+                       LTRIM(RTRIM(ISNULL(users.FirstName, N'') + N' ' + ISNULL(users.LastName, N''))), users.ID
+                FROM community.Users users
+                WHERE users.AllowEventsNotifications = 1 AND users.IsDeleted = 0 AND users.ToBeConfirmed = 0
+                  AND users.EMail LIKE N'%_@_%.__%'
+                  AND NOT EXISTS (SELECT 1 FROM community.UserEventRegistration registration
+                                  WHERE registration.UserID = users.ID AND registration.EventID = @eventId
+                                    AND registration.Status <> N'Cancelled')
+                ORDER BY users.EMail;
                 """;
         }
         else

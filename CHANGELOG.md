@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18
+
+- Mail: nuovo gruppo **"Community non iscritta all'evento"** (chi ha dato il consenso e non ha un'iscrizione attiva all'evento scelto; chi ha annullato è incluso), per invitare chi non si è ancora registrato.
+
 ## 2026-12-05
 
 - Pagine di gestione più larghe; righe di utenti, speaker e sponsor allineate (dati a sinistra, comandi a destra).
